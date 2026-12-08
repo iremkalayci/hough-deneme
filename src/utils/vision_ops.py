@@ -1975,8 +1975,284 @@ def _dashes_toward_vanishing_point(strips, road, mask, dim, height):
     return found
 
 
+def _paint_runs(near, x, y, nx, ny, reach):
+    """Runs of paint along the normal (nx, ny) through (x, y): [(first, last)] offsets in pixels."""
+    height, width = near.shape
+    t = np.arange(-reach, reach + 1.0)
+    xs = np.rint(x + nx * t).astype(int)
+    ys = np.rint(y + ny * t).astype(int)
+    ok = (xs >= 0) & (xs < width) & (ys >= 0) & (ys < height)
+    hit = np.zeros(len(t), dtype=np.int8)
+    hit[ok] = near[ys[ok], xs[ok]] > 0
+    if not hit.any():
+        return []
+    edge = np.diff(np.concatenate(([0], hit, [0])))
+    first, last = np.nonzero(edge == 1)[0], np.nonzero(edge == -1)[0] - 1
+    return [(float(t[a]), float(t[b])) for a, b in zip(first, last)]
+
+
+def _path_coverage(near, p, q):
+    """Share of the straight path p -> q that lies on paint."""
+    height, width = near.shape
+    count = max(2, int(math.hypot(q[0] - p[0], q[1] - p[1])))
+    xs = np.rint(np.linspace(p[0], q[0], count)).astype(int)
+    ys = np.rint(np.linspace(p[1], q[1], count)).astype(int)
+    ok = (xs >= 0) & (xs < width) & (ys >= 0) & (ys < height)
+    return float((near[ys[ok], xs[ok]] > 0).sum()) / count
+
+
+def _follow_solid_paint(lane, near, dim, top):
+    """The way a solid lane goes on beyond its far end, following the paint round a bend.
+
+    The lane found first is one straight line, but a road bends away in the distance and the
+    paint then leaves that line. From the far end the paint is felt for a short step ahead in
+    a fan of directions: the direction that stays on paint (the straightest one when several
+    do) is the next stretch of the lane, and the next fan opens round the new direction.
+    Wide paint (a car, a sign) and gaps longer than a couple of steps end the search.
+    """
+    (ax, ay), (bx, by) = lane["a"], lane["b"]
+    far, tail = ((ax, ay), (bx, by)) if ay <= by else ((bx, by), (ax, ay))
+    if math.hypot(far[0] - tail[0], far[1] - tail[1]) < 0.06 * dim:
+        return []
+    start = math.atan2(far[1] - tail[1], far[0] - tail[0])
+    step = max(8.0, 0.016 * dim)
+    # how thick the paint of this lane is where it ends (a line is thinnest far away)
+    runs = _paint_runs(near, far[0], far[1], -math.sin(start), math.cos(start), 6)
+    thickness = min([b - a + 1.0 for a, b in runs] or [3.0])
+    widest = max(9.0, 3.0 * thickness + 4.0)
+    fan = np.array(sorted(range(-15, 16, 3), key=abs), dtype=np.float64)
+    height, width = near.shape
+
+    def snap(point, heading, reach):
+        """Move the point across the lane onto the middle of the paint strip nearest to it."""
+        normal = (-math.sin(heading), math.cos(heading))
+        runs = [r for r in _paint_runs(near, point[0], point[1], normal[0], normal[1], reach)
+                if r[1] - r[0] + 1.0 <= widest]
+        if not runs:
+            return None
+        a, b = min(runs, key=lambda r: 0.0 if r[0] <= 0.0 <= r[1] else min(abs(r[0]), abs(r[1])))
+        centre = 0.5 * (a + b)
+        return (point[0] + normal[0] * centre, point[1] + normal[1] * centre)
+
+    def crowded(q):
+        """True where paint fills the surroundings (a car, a sign): a lane is a thin strip."""
+        qx, qy = int(round(q[0])), int(round(q[1]))
+        if not (0 <= qx < width and 0 <= qy < height):
+            return True
+        return float(np.count_nonzero(near[max(0, qy - 5):qy + 6, max(0, qx - 5):qx + 6])) > \
+            0.5 * (min(qy + 6, height) - max(0, qy - 5)) * (min(qx + 6, width) - max(0, qx - 5))
+
+    point = snap(far, start, 14) or far
+    heading, found = start, []
+    samples = np.arange(1, int(step) + 1, dtype=np.float64)
+    for _ in range(int(0.5 * dim / step)):
+        # how much of a short way ahead lies on paint, for every direction of the fan at once
+        angles = heading + np.radians(fan)
+        ahead = np.sin(angles) <= -math.sin(math.radians(8.0))
+        xs = np.rint(point[0] + np.cos(angles)[:, None] * samples[None, :]).astype(int)
+        ys = np.rint(point[1] + np.sin(angles)[:, None] * samples[None, :]).astype(int)
+        inside = (xs >= 0) & (xs < width) & (ys >= 0) & (ys < height)
+        cover = np.where(inside, near[np.clip(ys, 0, height - 1), np.clip(xs, 0, width - 1)] > 0, False).mean(axis=1)
+        best = None
+        for k in range(len(fan)):
+            if not ahead[k] or cover[k] < 0.72:
+                continue
+            q = (point[0] + math.cos(angles[k]) * step, point[1] + math.sin(angles[k]) * step)
+            if q[1] < top or crowded(q):
+                continue
+            if best is None or cover[k] > best[0] + 0.05:
+                best = (float(cover[k]), float(angles[k]), q)
+        if best is None:
+            # a gap in the paint (a post, a worn bit): straight over it, if there is paint on the far side
+            for k in range(len(fan)):
+                if abs(fan[k]) > 6 or not ahead[k]:
+                    continue
+                q = (point[0] + math.cos(angles[k]) * step * 2, point[1] + math.sin(angles[k]) * step * 2)
+                landed = snap(q, float(angles[k]), 3)
+                if q[1] >= top and landed is not None and not crowded(q):
+                    best = (0.0, float(angles[k]), landed)
+                    break
+        if best is None:
+            break
+        _, th, q = best
+        q = snap(q, th, 3) or q
+        turn = math.atan2(q[1] - point[1], q[0] - point[0])
+        if abs((turn - start + math.pi) % (2 * math.pi) - math.pi) > math.radians(40.0):
+            break
+        found.append(q)
+        point, heading = q, turn
+    return found if len(found) >= 2 else []
+
+
+def _simplify_path(points, tolerance):
+    """Fewest corners that keep a path within ``tolerance`` of it (Douglas-Peucker)."""
+    if len(points) <= 2:
+        return list(points)
+    (x0, y0), (x1, y1) = points[0], points[-1]
+    length = math.hypot(x1 - x0, y1 - y0)
+    if length < 1e-9:
+        deviation = [math.hypot(px - x0, py - y0) for px, py in points[1:-1]]
+    else:
+        deviation = [abs((px - x0) * (y1 - y0) - (py - y0) * (x1 - x0)) / length for px, py in points[1:-1]]
+    worst = int(np.argmax(deviation)) + 1
+    if deviation[worst - 1] <= tolerance:
+        return [points[0], points[-1]]
+    return _simplify_path(points[:worst + 1], tolerance)[:-1] + _simplify_path(points[worst:], tolerance)
+
+
+def _follow_dashes(lane, pool, dim, top):
+    """The way a dashed lane goes on beyond its far dash: the next dashes ahead, one by one.
+
+    A dash that lies ahead of the last one (inside a narrow cone round the way the lane points,
+    no farther than about two dash spacings) is the next of the chain, and the way turns
+    towards it.
+    """
+    (ax, ay), (bx, by) = lane["a"], lane["b"]
+    far, tail = ((ax, ay), (bx, by)) if ay <= by else ((bx, by), (ax, ay))
+    heading = math.atan2(far[1] - tail[1], far[0] - tail[0])
+    start = heading
+    members = sorted(lane.get("members") or [], key=lambda m: m["cy"])
+    if len(members) >= 2:
+        pitch = math.hypot(members[0]["cx"] - members[1]["cx"], members[0]["cy"] - members[1]["cy"])
+        # the way the far dashes point (the lane may already be bending there)
+        heading = math.atan2(members[0]["cy"] - members[1]["cy"], members[0]["cx"] - members[1]["cx"])
+    else:
+        pitch = lane.get("span", 0.0) / max(lane.get("n", 3), 3)
+    reach = max(1.9 * pitch, 0.012 * dim)
+    point, found, used, last = far, [], set(), None
+    for _ in range(40):
+        ux, uy = math.cos(heading), math.sin(heading)
+        best, best_key = None, None
+        for k, dash in enumerate(pool):
+            if k in used:
+                continue
+            dx, dy = dash["cx"] - point[0], dash["cy"] - point[1]
+            r = math.hypot(dx, dy)
+            along = dx * ux + dy * uy
+            if r < 3.0 or r > reach or along <= 0.3 * dash["L"]:
+                continue
+            lateral = abs(dx * uy - dy * ux)
+            if lateral > max(2.5, 0.3 * r):
+                continue
+            if dash["L"] >= 10.0 and _axis_turn(dash["th"], math.atan2(dy, dx)) > math.radians(28.0):
+                continue
+            key = along + 2.0 * lateral
+            if best is None or key < best_key:
+                best, best_key = k, key
+        if best is None:
+            break
+        dash = pool[best]
+        used.add(best)
+        turn = math.atan2(dash["cy"] - point[1], dash["cx"] - point[0])
+        if abs((turn - start + math.pi) % (2 * math.pi) - math.pi) > math.radians(45.0) or dash["cy"] < top:
+            break
+        reach = max(1.9 * math.hypot(dash["cx"] - point[0], dash["cy"] - point[1]), 0.012 * dim)
+        heading = math.atan2(math.sin(heading) + math.sin(turn), math.cos(heading) + math.cos(turn))
+        point = (dash["cx"], dash["cy"])
+        found.append(point)
+        last = dash
+    if found:
+        # end on the far tip of the last dash, not on its middle
+        ux, uy = math.cos(heading), math.sin(heading)
+        found[-1] = (found[-1][0] + ux * last["L"] / 2.0, found[-1][1] + uy * last["L"] / 2.0)
+    return found
+
+
+def _follow_bends(road, mask, strips, dim, top, stripe_max, floor=0.0):
+    """Let each lane of the road go on round a bend (see ``_follow_solid_paint`` and ``_follow_dashes``).
+
+    A lane that goes on in the same direction just gets longer. One that turns keeps its straight
+    part and gets the bent part as ``trail`` (corner points, from its far end outwards). A bent part
+    that cuts through another lane is dropped: the lanes of a road never cross.
+    """
+    near = cv2.dilate(mask, np.ones((3, 3), np.uint8))
+    pool = None
+    tolerance = max(2.0, 0.003 * dim)
+    bend = max(4.0, 0.012 * dim)
+    out = []
+    for lane in road:
+        lane = dict(lane)
+        (ax, ay), (bx, by) = lane["a"], lane["b"]
+        far, tail = ((ax, ay), (bx, by)) if ay <= by else ((bx, by), (ax, ay))
+        if lane["solid"]:
+            trail = _follow_solid_paint(lane, near, dim, top)
+        else:
+            if pool is None:
+                _, labels, stats, _ = cv2.connectedComponentsWithStats((mask > 0).astype(np.uint8), connectivity=8)
+                pool = []
+                for strip in strips:
+                    if strip["L"] >= 0.12 * dim or strip["L"] < 3.0 or strip["W"] > stripe_max \
+                            or strip["L"] < 1.15 * strip["W"] \
+                            or not (strip.get("both") or strip.get("side", 0.0) >= 0.4):
+                        continue
+                    label = labels[min(max(int(round(strip["cy"])), 0), labels.shape[0] - 1),
+                                   min(max(int(round(strip["cx"])), 0), labels.shape[1] - 1)]
+                    if label != 0 and stats[label, cv2.CC_STAT_AREA] <= 2.2 * strip["L"] * strip["W"] + 10.0:
+                        pool.append(strip)
+            trail = _follow_dashes(lane, pool, dim, top)
+        if trail:
+            path = _simplify_path([far] + trail, tolerance)
+            length = math.hypot(far[0] - tail[0], far[1] - tail[1])
+            ux, uy = (far[0] - tail[0]) / length, (far[1] - tail[1]) / length
+            # a few pixels off the straight way on is the same lane, not a bend
+            reach_off = bend if lane["solid"] else tolerance
+            straight = all(abs((px - far[0]) * uy - (py - far[1]) * ux) <= reach_off for px, py in trail)
+            lane["a"], lane["b"] = far, tail
+            if straight:
+                # the same lane, longer: its own line, up to as far as the paint was followed
+                # (not above ``floor``, just under the point the lanes of the road meet)
+                reach = (far[1] - max(trail[-1][1], floor)) / -uy if uy < -1e-6 else 0.0
+                if reach > 0.0:
+                    lane["a"] = (far[0] + ux * reach, far[1] + uy * reach)
+            else:
+                lane["trail"] = path[1:]
+        out.append(lane)
+    for i, lane in enumerate(out):
+        if not lane.get("trail"):
+            continue
+        pieces = list(zip([lane["a"]] + lane["trail"][:-1], lane["trail"]))
+        for k, other in enumerate(out):
+            if k == i:
+                continue
+            walk = [dict(a=other["a"], b=other["b"])] + \
+                [dict(a=p, b=q) for p, q in zip([other["a"]] + other.get("trail", [])[:-1], other.get("trail", []))]
+            if any(_segments_cross(dict(a=p, b=q), w) for p, q in pieces for w in walk):
+                lane["trail"] = []
+                break
+    return out
+
+
+def _extend_to_border(lanes, width, height, dim):
+    """Run a solid lane on, down to the bottom (or the side) of the picture.
+
+    The paint of a lane near the camera is wide and bright and is cut away with the rest of
+    the wide paint (letters, arrows), so the lane may stop a little above the bottom edge
+    although it goes on to it.
+    """
+    out = []
+    for lane in lanes:
+        (ax, ay), (bx, by) = lane["a"], lane["b"]
+        far, near = ((ax, ay), (bx, by)) if ay <= by else ((bx, by), (ax, ay))
+        dy = near[1] - far[1]
+        if lane["solid"] and dy > 1e-6 and near[1] < height - 2:
+            slope = (near[0] - far[0]) / dy
+            t_bottom = height - 1 - near[1]
+            reach = t_bottom
+            if abs(slope) > 1e-6:
+                edge = (-1.0 if slope < 0 else width) - near[0]
+                reach = min(reach, edge / slope) if edge / slope > 0 else reach
+            reach = max(reach, 0.0)
+            if math.hypot(slope * reach, reach) <= 0.2 * dim:
+                near = (near[0] + slope * reach, near[1] + reach)
+        lane = dict(lane)
+        lane["a"], lane["b"] = far, near
+        out.append(lane)
+    return out
+
+
 def _extend_to_horizon(lanes, width, height, vp=None):
-    """Run each lane on, along its own direction, up to just below the point where the lanes meet.
+    """Run each solid lane on, along its own direction, up to just below the point where the lanes meet
+    (a dashed lane stays where its dashes are).
 
     A lane is only found where its paint is clear, which stops short of the horizon (the far
     paint is a thin, faint strip). The lanes of a road are straight lines to their meeting
@@ -1991,7 +2267,7 @@ def _extend_to_horizon(lanes, width, height, vp=None):
         (ax, ay), (bx, by) = lane["a"], lane["b"]
         far, near = ((ax, ay), (bx, by)) if ay <= by else ((bx, by), (ax, ay))
         dy = near[1] - far[1]
-        if dy > 1e-6 and far[1] > stop:
+        if lane["solid"] and not lane.get("trail") and dy > 1e-6 and far[1] > stop:
             t = (far[1] - stop) / dy
             far = (far[0] + (far[0] - near[0]) * t, stop)
         lane = dict(lane)
@@ -2071,9 +2347,15 @@ def detect_lanes(frame, cfg=None, base=None):
     if float((cfg or {}).get("lane_edges", 1.0) or 0.0) >= 0.5:
         # a wide line (a thick centre line) has two edges, each one a line of its own
         road = [e for l in road
-                for e in (l["edges"] if l.get("edges") and l.get("width", 0.0) >= 0.014 * dim else [l])]
+                for e in (l["edges"] if l.get("edges") and l.get("width", 0.0) >= 0.018 * dim else [l])]
     if len(road) >= 2:
-        road = _extend_to_horizon(road, width, height, meeting)
+        if float((cfg or {}).get("lane_curves", 1.0) or 0.0) >= 0.5:
+            top = max(0.0, (meeting[1] if meeting else 0.25 * height) - 0.04 * height)
+            road = _follow_bends(road, mask, strips, dim, top, stripe_max,
+                                 floor=(meeting[1] + 0.02 * height) if meeting else 0.0)
+        if float((cfg or {}).get("lane_extend", 1.0) or 0.0) >= 0.5:
+            road = _extend_to_horizon(road, width, height, meeting)
+        road = _extend_to_border(road, width, height, dim)
     # a road runs down to the bottom of the picture (the camera stands on it)
     if road and max(max(l["a"][1], l["b"][1]) for l in road) < 0.7 * height:
         road = []
@@ -2085,7 +2367,16 @@ def detect_lanes(frame, cfg=None, base=None):
         lean = math.degrees(math.atan2(abs(by - ay), abs(bx - ax)))
         if 15.0 <= lean <= 60.0:
             road = unique
-    return [(l["a"][0], l["a"][1], l["b"][0], l["b"][1], l["solid"]) for l in road]
+    segments = []
+    for l in road:
+        (ax, ay), (bx, by) = l["a"], l["b"]
+        segments.append((ax, ay, bx, by, l["solid"]))
+        # a lane that bends: its far end goes on from corner to corner
+        last = (ax, ay) if ay <= by else (bx, by)
+        for corner in l.get("trail") or ():
+            segments.append((last[0], last[1], corner[0], corner[1], l["solid"]))
+            last = corner
+    return segments
 
 
 # ---------------------------------------------------------------------------

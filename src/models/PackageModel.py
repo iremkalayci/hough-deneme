@@ -252,6 +252,40 @@ class LaneMode(Config):
         }
 
 
+class LaneExtend(Config):
+    """
+    1 = lanes are run on, along their own direction, up to the point where the lanes of the road meet (the horizon). 0 = lanes end where their paint was found.
+    """
+
+    name: Literal["laneExtend"] = "laneExtend"
+    value: float = Field(default=1.0, ge=0, le=1)
+    type: Literal["number"] = "number"
+    field: Literal["textInput"] = "textInput"
+
+    class Config:
+        title = "Extend Lanes to Horizon (1/0)"
+        json_schema_extra = {
+            "shortDescription": "Run lanes up to the horizon, 0 = only where found"
+        }
+
+
+class LaneCurves(Config):
+    """
+    1 = a lane that bends (a road curving away in the distance) is followed round the bend, as extra lines with their own angles. 0 = every lane stays one straight line.
+    """
+
+    name: Literal["laneCurves"] = "laneCurves"
+    value: float = Field(default=1.0, ge=0, le=1)
+    type: Literal["number"] = "number"
+    field: Literal["textInput"] = "textInput"
+
+    class Config:
+        title = "Follow Road Bends (1/0)"
+        json_schema_extra = {
+            "shortDescription": "Follow lanes round bends, 0 = straight lines only"
+        }
+
+
 class LaneEdges(Config):
     """
     1 = a wide painted line (a thick centre line) gives its two edges as two lines. 0 = one line through its middle. Thin lines are always one line.
@@ -501,6 +535,12 @@ class LineDetectionConfigs(Configs):
     laneEdges: LaneEdges = Field(
         default_factory=lambda: LaneEdges(value=1.0)
     )
+    laneExtend: LaneExtend = Field(
+        default_factory=lambda: LaneExtend(value=1.0)
+    )
+    laneCurves: LaneCurves = Field(
+        default_factory=lambda: LaneCurves(value=1.0)
+    )
     reuseFrames: ReuseFrames = Field(
         default_factory=lambda: ReuseFrames(value=10.0)
     )
@@ -554,6 +594,12 @@ class NoiseDetectionConfigs(Configs):
     laneEdges: LaneEdges = Field(
         default_factory=lambda: LaneEdges(value=1.0)
     )
+    laneExtend: LaneExtend = Field(
+        default_factory=lambda: LaneExtend(value=1.0)
+    )
+    laneCurves: LaneCurves = Field(
+        default_factory=lambda: LaneCurves(value=1.0)
+    )
 
 
 class BrokenMinLineLengthPct(MinLineLengthPct):
@@ -599,6 +645,12 @@ class BrokenDetectionConfigs(Configs):
     )
     laneEdges: LaneEdges = Field(
         default_factory=lambda: LaneEdges(value=1.0)
+    )
+    laneExtend: LaneExtend = Field(
+        default_factory=lambda: LaneExtend(value=1.0)
+    )
+    laneCurves: LaneCurves = Field(
+        default_factory=lambda: LaneCurves(value=1.0)
     )
     crosswalks: Crosswalks = Field(
         default_factory=lambda: Crosswalks(value=1.0)

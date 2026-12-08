@@ -20,6 +20,7 @@ from capsules.HoughTransform.src.utils import vision_ops
 
 
 LANE_MIN_SIDE = 640
+LANE_MAX_SIDE = 1000
 MAX_WORKING_SIDE = 1280
 
 # Video: results of the last full searches, kept per task, settings and picture size.
@@ -368,12 +369,15 @@ class HoughTransform(Capsule):
             return None
         if float((cfg or {}).get("lane_mode", 1.0) or 0.0) < 0.5:
             return None
-        # the paint tests are tuned for a frame of about 640 px: a smaller one is enlarged first
-        grow = LANE_MIN_SIDE / float(max(colour.shape[:2]))
-        if grow > 1.0:
-            enlarged = cv2.resize(np.ascontiguousarray(colour), None, fx=grow, fy=grow, interpolation=cv2.INTER_CUBIC)
-            lanes = [(x1 / grow, y1 / grow, x2 / grow, y2 / grow, solid)
-                     for x1, y1, x2, y2, solid in vision_ops.detect_lanes(enlarged, cfg, base=vision_ops.paint_base(enlarged))]
+        # the paint tests are tuned for a frame of 640 to 1000 px: a smaller one is enlarged and a
+        # larger one reduced first, so the lanes do not depend on the size of the video
+        side = float(max(colour.shape[:2]))
+        zoom = min(max(side, LANE_MIN_SIDE), LANE_MAX_SIDE) / side
+        if zoom != 1.0:
+            resized = cv2.resize(np.ascontiguousarray(colour), None, fx=zoom, fy=zoom,
+                                 interpolation=cv2.INTER_CUBIC if zoom > 1.0 else cv2.INTER_AREA)
+            lanes = [(x1 / zoom, y1 / zoom, x2 / zoom, y2 / zoom, solid)
+                     for x1, y1, x2, y2, solid in vision_ops.detect_lanes(resized, cfg, base=vision_ops.paint_base(resized))]
         else:
             lanes = vision_ops.detect_lanes(colour, cfg, base=base)
         solid = [l[:4] for l in lanes if l[4]]

@@ -49,25 +49,34 @@ counts as a road only when at least two lanes meet at a vanishing point ahead an
 of them reaches the bottom of the picture (a single clear edge line that leans like a
 lane also counts). Then only lanes are returned, so poles, trees, sky, guardrails and
 the painted signs on the road give no lines; any other picture is searched as before.
-Every lane is drawn on up to the point where the lanes meet (the horizon), because the far
-paint is too thin to find but lies on the same straight line. A drawing with dashed lines
+Every solid lane is drawn on up to the point where the lanes meet (the horizon), because the far
+paint is too thin to find but lies on the same straight line; a dashed lane stays where its
+dashes are. A lane that bends away (a road curving in the distance) is followed round the bend:
+from its far end the paint is read step by step and the lane goes on as further lines, each with
+its own angle (a dashed lane goes on from dash to dash). The following stops at a car, a sign or
+any wide paint, and at a gap it cannot cross. A drawing with dashed lines
 that cross each other (lanes of a road never cross) is not taken for a road.
 A line is drawn along its paint strip (a wide line seen in perspective is a wedge, so both of
 its edges are fitted, not the blob), the dashed half of a double centre line is found by where the lanes meet,
-and a frame smaller than 640 px is enlarged for the lane search, so the lanes do not depend on
-the video size.
+a solid lane is run on down to the bottom edge of the picture, and the lane search works on a
+frame of 640 to 1000 px (a smaller one is enlarged, a larger one reduced), so the lanes do not
+depend on the video size.
 
 - Solid lanes are `line`; dashed lanes (Broken Line Detection) are one `dashed_line`
   each. Line and Noise-Robust Detection report solid lanes only.
 - **Road Lanes (1/0)** (default 1) switches this off with 0.
+- **Extend Lanes to Horizon (1/0)** (default 1): solid lanes run on up to the horizon; with 0 every
+  lane ends where its paint was found.
+- **Follow Road Bends (1/0)** (default 1): a lane that bends is followed round the bend as extra lines
+  with their own angles; with 0 every lane is one straight line.
 - **Wide Line Edges (1/0)** (default 1): a wide painted line (a thick yellow centre line) gives its
   two edges as two lines; with 0 it is one line through its middle. Thin lines are one line.
 - **Search Region Top (%)** (Line and Broken Line, default 0) leaves the top part of the
   picture out of the search; use it for sky and trees when the picture is not a road
   (or lanes are not found).
 - Lanes are found on a 640 x 360 frame in about 30 to 60 ms.
-- Not found: a lane that is curved so much that it is not a strip any more (the far
-  part of a bend), paint that is nearly as bright as its surroundings (gravel, snow),
+- Not found: a bend that is hidden behind a car or cut by a gap in the paint (the lane stops
+  there), paint that is nearly as bright as its surroundings (gravel, snow),
   and lane markings seen from far above or at night.
 
 ## Pedestrian crossings
