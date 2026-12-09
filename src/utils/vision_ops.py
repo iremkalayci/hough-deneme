@@ -1846,7 +1846,7 @@ def _meeting_lanes(lines, width, height, dim):
                 continue
             t = ((cx - ax) * u2[1] - (cy - ay) * u2[0]) / den
             px, py = ax + t * u1[0], ay + t * u1[1]
-            if not (-0.5 * width <= px <= 1.5 * width and -0.1 * height <= py <= 0.65 * height):
+            if not (-0.5 * width <= px <= 1.5 * width and -0.6 * height <= py <= 0.65 * height):
                 continue
             sharing = []
             for k, (x1, y1, x2, y2) in enumerate(segments):
