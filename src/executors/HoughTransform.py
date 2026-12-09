@@ -453,6 +453,10 @@ class HoughTransform(Capsule):
                                 if not self._inside_crosswalk(l, outlines)]).reshape(-1, 4)
             dashed = np.asarray([l for l in np.asarray(dashed, dtype=np.float64).reshape(-1, 4)
                                  if not self._inside_crosswalk(l, outlines)]).reshape(-1, 4)
+            if lanes is None and wants_lanes:
+                # a street or road seen from above with a crossing in it: lines of the road
+                # only (its kerbs and edges), not the roofs and walls beside it
+                lines = vision_ops.lines_on_road(lines, vision_ops.road_surface(colour, outlines))
         if self.task == "ShapeDetection":
             shapes = self._add_colour_shapes(frame, work.shape[:2], shapes, cfg)
         circles, ellipses = self._add_small_objects(gray, scale, circles, ellipses, cfg)

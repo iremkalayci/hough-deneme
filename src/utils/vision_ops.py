@@ -2540,9 +2540,9 @@ def _grow_row(members, strips):
 
 
 def _crosswalk_box(points):
-    """Outline of the crossing: the convex hull of the stripe ends (perspective keeps its shape)."""
-    hull = cv2.convexHull(np.asarray(points, np.float32)).reshape(-1, 2)
-    return [(float(x), float(y)) for x, y in hull]
+    """Outline of the crossing: the smallest rectangle round the stripe (or dash) ends."""
+    corners = cv2.boxPoints(cv2.minAreaRect(np.asarray(points, np.float32)))
+    return [(float(x), float(y)) for x, y in corners]
 
 
 def _regular_run(members, along):
@@ -2674,6 +2674,32 @@ def _detect_crosswalks_at_size(frame, cfg=None, base=None, stats=None, dashed=Tr
                 continue
             if True:
                 taken[i] = taken[j] = True
+                # both rows of a crossing run over the same stretch: a dash a row lacks at an end
+                # (the faintest one) is looked for where the pitch puts it
+                inner_a, inner_b = list(inner_a), list(inner_b)
+                for inner, other_spans in ((inner_a, spans_b), (inner_b, spans_a)):
+                    own = [along(c) for c in inner]
+                    mid = float(np.median([across(c) for c in inner]))
+                    pitch_own = pitch_a if inner is inner_a else pitch_b
+                    for sign, edge in ((1.0, max(other_spans)), (-1.0, min(other_spans))):
+                        for _ in range(2):
+                            end = max(own) if sign > 0 else min(own)
+                            if sign * (edge - end) < 0.6 * pitch_own:
+                                break
+                            want = end + sign * pitch_own
+                            px_ = a["a"][0] + want * ux + mid * uy
+                            py_ = a["a"][1] + want * uy - mid * ux
+                            r = max(2, int(round(0.3 * pitch_own)))
+                            x0, y0 = int(round(px_)), int(round(py_))
+                            if not (r <= x0 < width - r and r <= y0 < height - r):
+                                break
+                            ys_, xs_ = np.nonzero(mask[y0 - r:y0 + r + 1, x0 - r:x0 + r + 1])
+                            if len(xs_) < 3:
+                                break
+                            inner.append(dict(cx=float(xs_.mean()) + x0 - r, cy=float(ys_.mean()) + y0 - r,
+                                              L=dash, W=float(np.median([c["W"] for c in both])),
+                                              th=float(np.median([c["th"] for c in both]))))
+                            own.append(want)
                 pts = []
                 for c in inner_a + inner_b:
                     cux, cuy = math.cos(c["th"]), math.sin(c["th"])
@@ -2736,6 +2762,61 @@ def detect_crosswalks(frame, cfg=None, base=None, dashed=True):
                    > 0.3 * min(area, cv2.contourArea(np.array(other, np.float32))) for other, _ in kept):
             kept.append((polygon, count))
     return kept
+
+
+def road_surface(frame, polygons, tolerance=20.0):
+    """The road around crossings: pixels of the asphalt colour that join the crossing, 0/1.
+
+    The asphalt colour is the darker part of the ring around each crossing (the paint is the
+    brighter part). Everything of that colour, closed over its own paint, that touches the ring
+    is road. ``None`` when there is no crossing or the road is too small a part of the picture
+    to be sure of (the caller then keeps all its lines).
+    """
+    if not polygons:
+        return None
+    height, width = frame.shape[:2]
+    short = float(min(height, width))
+    blur = max(1.0, 0.003 * max(height, width))
+    lab = cv2.cvtColor(cv2.GaussianBlur(np.ascontiguousarray(frame), (0, 0), blur),
+                       cv2.COLOR_BGR2LAB).astype(np.float32)
+    seed = np.zeros((height, width), np.uint8)
+    for polygon in polygons:
+        cv2.fillPoly(seed, [np.rint(np.asarray(polygon, np.float64)).astype(np.int32)], 255)
+    ring = max(5, int(0.03 * short)) | 1
+    near = cv2.dilate(seed, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ring, ring)))
+    values = lab[near > 0]
+    if len(values) < 50:
+        return None
+    asphalt = np.median(values[values[:, 0] <= np.percentile(values[:, 0], 55)], axis=0)
+    similar = (np.sqrt(((lab - asphalt) ** 2).sum(axis=2)) < tolerance).astype(np.uint8)
+    close = max(5, int(0.012 * short)) | 1
+    similar = cv2.morphologyEx(similar, cv2.MORPH_CLOSE,
+                               cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (close, close)))
+    count, labels = cv2.connectedComponents(similar, connectivity=8)
+    joined = np.unique(labels[(near > 0) & (similar > 0)])
+    road = np.isin(labels, joined[joined > 0]).astype(np.uint8)
+    return road if float(road.mean()) >= 0.02 else None
+
+
+def lines_on_road(lines, road, reach=None):
+    """The lines that run on or along the road (its kerbs and edges, paint on it); the others
+    (roofs, walls, poles beside it) are dropped. ``lines`` is (N, 4); a line is kept when at least
+    half of its length is within ``reach`` pixels of the road."""
+    lines = np.asarray(lines, dtype=np.float64).reshape(-1, 4)
+    if road is None or not len(lines):
+        return lines
+    height, width = road.shape[:2]
+    reach = max(8.0, 0.065 * min(height, width)) if reach is None else float(reach)
+    size = int(2 * round(reach) + 1)
+    wide = cv2.dilate(road, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
+    keep = []
+    for x1, y1, x2, y2 in lines:
+        t = np.linspace(0.0, 1.0, 17)
+        xs = np.clip(np.rint(x1 + (x2 - x1) * t).astype(int), 0, width - 1)
+        ys = np.clip(np.rint(y1 + (y2 - y1) * t).astype(int), 0, height - 1)
+        if float(wide[ys, xs].mean()) >= 0.5:
+            keep.append([x1, y1, x2, y2])
+    return np.asarray(keep, dtype=np.float64).reshape(-1, 4)
 
 
 # ---------------------------------------------------------------------------
