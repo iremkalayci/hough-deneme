@@ -279,6 +279,7 @@ class HoughTransform(Capsule):
                 circles = solid
         elif task == "CircleDetection":
             circles = vision_ops.detect_circles(ed, "full", cfg=cfg)
+            circles = vision_ops.detect_concentric_circles(ed, circles, cfg=cfg)
         elif task == "EllipseDetection":
             ellipses = vision_ops.detect_ellipses(ed, cfg=cfg)
         elif task == "ShapeDetection":

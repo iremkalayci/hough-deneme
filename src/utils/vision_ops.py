@@ -1506,6 +1506,95 @@ def detect_circles(ed, mode="full", cfg=None, fast=False):
     return np.asarray(result[:max_circles], dtype=np.float64).reshape(-1, 3)
 
 
+def _best_ring_centre(ed, cx, cy, r, drift, step=3.0, samples=240):
+    """Best centre within ``drift`` pixels of (cx, cy) for a ring of radius ``r``.
+
+    Returns ``(supported fraction, x, y)``; all the trial centres are scored in one go.
+    """
+    angles = np.linspace(0.0, 2 * math.pi, samples, endpoint=False)
+    nx, ny = np.cos(angles), np.sin(angles)
+    offsets = np.arange(-drift, drift + 0.01, step)
+    gx, gy = np.meshgrid(offsets, offsets)
+    ox, oy = gx.ravel(), gy.ravel()
+    sx = (cx + ox)[:, None] + r * nx[None, :]
+    sy = (cy + oy)[:, None] + r * ny[None, :]
+    tolerance = min(6.0, max(1.6, 0.045 * r))
+    inside, supported = _supported_samples(ed, sx.ravel(), sy.ravel(), np.tile(nx, len(ox)),
+                                           np.tile(ny, len(ox)), tol=tolerance, min_cos=0.94)
+    seen = inside.reshape(len(ox), samples).sum(axis=1)
+    hits = supported.reshape(len(ox), samples).sum(axis=1)
+    fraction = hits / np.maximum(seen, 1)
+    k = int(np.argmax(fraction))
+    return float(fraction[k]), float(cx + ox[k]), float(cy + oy[k])
+
+
+def detect_concentric_circles(ed, circles, cfg=None):
+    """Rings of an object made of rings (bearing, washer, hub) that share a centre.
+
+    ``detect_circles`` keeps one circle per place, so the grooves and the bore of such an
+    object are dropped as copies of the biggest ring. Once two circles with the same centre
+    are found, the rest of the object is searched at that centre: every radius, the centre
+    allowed to drift a little (the bore sits deeper, so it looks shifted), and a ring is kept
+    where its rim is a clean closed circle.
+    """
+    circles = np.asarray(circles, dtype=np.float64).reshape(-1, 3)
+    if len(circles) < 2:
+        return circles
+    family = np.empty((0, 3))
+    for a in circles:
+        close = np.hypot(circles[:, 0] - a[0], circles[:, 1] - a[1]) <= 0.02 * np.maximum(a[2], circles[:, 2])
+        if close.sum() > len(family):
+            family = circles[close]
+    if len(family) < 2:
+        return circles
+    d = ed.dimension
+    big = max(c[2] for c in family)
+    small = min(c[2] for c in family)
+    cx0 = float(np.mean([c[0] for c in family]))
+    cy0 = float(np.mean([c[1] for c in family]))
+    min_r = max(8.0, _get(cfg, "min_radius_pct", 1.5) / 100.0 * d)
+    max_r = min(_get(cfg, "max_radius_pct", 50.0) / 100.0 * d, 1.02 * big)
+    max_circles = int(_get(cfg, "max_circles", 60))
+    need = float(np.clip(_get(cfg, "min_support_pct", 66.0) / 100.0 + 0.06, 0.6, 0.9))
+    profile = []
+    r = min_r
+    while r <= max_r:
+        # rings between the found ones hardly move; the bore inside the smallest ring may
+        drift = 0.1 * r if r < 0.9 * small else 0.02 * r + 2.0
+        fraction, x, y = _best_ring_centre(ed, cx0, cy0, r, drift)
+        profile.append((r, fraction, x, y))
+        r += max(1.0, 0.004 * big)
+    peaks = [p for i, p in enumerate(profile)
+             if p[1] >= need and (i == 0 or p[1] >= profile[i - 1][1])
+             and (i == len(profile) - 1 or p[1] > profile[i + 1][1])]
+    peaks.sort(key=lambda p: -p[1])
+    taken = [c[2] for c in family]
+    found = [tuple(c) for c in circles]
+    for r, _, x, y in peaks:
+        if any(abs(r - t) < max(6.0, 0.04 * r) for t in taken):
+            continue
+        fit = _refine_circle(ed, x, y, r)
+        if fit is None:
+            continue
+        fx, fy, fr = fit
+        if abs(fr - r) > 0.03 * r or math.hypot(fx - x, fy - y) > 0.03 * r + 3.0:
+            continue
+        ratio, coverage, arc = _arc_stats(ed, fx, fy, fr)
+        if ratio < need or arc < 0.8 or coverage * 240 < 18:
+            continue
+        if any(_same_ring((fx, fy, fr), k) for k in found):
+            continue
+        taken.append(r)
+        found.append((fx, fy, fr))
+    found.sort(key=lambda c: -c[2])
+    return np.asarray(found[:max_circles], dtype=np.float64).reshape(-1, 3)
+
+
+def _same_ring(a, b):
+    big = max(a[2], b[2])
+    return math.hypot(a[0] - b[0], a[1] - b[1]) < 0.03 * big + 3.0 and abs(a[2] - b[2]) < 0.03 * big + 3.0
+
+
 # ---------------------------------------------------------------------------
 # Road lane markings (painted lines on asphalt)
 # ---------------------------------------------------------------------------
