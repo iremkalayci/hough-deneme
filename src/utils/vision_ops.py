@@ -1782,6 +1782,29 @@ def _dash_chain_line(members, dim):
                 n=len(members), solid=False, span=hi - lo, members=members, along=along)
 
 
+def _chain_with_next_dash(chain, lane, dim):
+    """The dashed lane ``chain`` with one more dash, when ``lane`` is a dash that carries it on.
+
+    The nearest dash of a lane is long (it is close to the camera), so it is found as a strip of
+    its own and lies on the same line as the chain of the dashes behind it. It is a dash of that
+    lane, not a copy of it, when it does not overlap the chain and the gap and length it adds
+    keep the pace of the dashes (they shrink together in perspective). Otherwise None.
+    """
+    if chain["solid"] or not chain.get("members") or not lane["solid"] or lane.get("strip") is None:
+        return None
+    strip = lane["strip"]
+    (ax, ay), (bx, by) = chain["a"], chain["b"]
+    length = math.hypot(bx - ax, by - ay)
+    if length < 1.0:
+        return None
+    ux, uy = (bx - ax) / length, (by - ay) / length
+    centre = (strip["cx"] - ax) * ux + (strip["cy"] - ay) * uy
+    lo, hi = centre - strip["L"] / 2.0, centre + strip["L"] / 2.0
+    if min(length, hi) - max(0.0, lo) > 0.25 * strip["L"]:
+        return None  # it lies on the chain: a copy of one of its dashes
+    return _dash_chain_line(list(chain["members"]) + [strip], dim)
+
+
 def _dash_chains(pool, dim, rng, min_members=3, min_slope_deg=12.0):
     """Collinear dashes: candidate lines through pairs of strips, best-supported first."""
     n = len(pool)
@@ -2402,7 +2425,7 @@ def detect_lanes(frame, cfg=None, base=None):
             if abs(uy) >= math.sin(math.radians(17)):
                 lanes.append(dict(a=(strip["cx"] - ux * strip["L"] / 2, strip["cy"] - uy * strip["L"] / 2),
                                   b=(strip["cx"] + ux * strip["L"] / 2, strip["cy"] + uy * strip["L"] / 2),
-                                  n=1, solid=True, span=strip["L"]))
+                                  n=1, solid=True, span=strip["L"], strip=strip))
     small = [s for s in on_road if s["both"] and s["L"] < 0.12 * dim]
     lanes.extend(_dash_chains(small, dim, np.random.default_rng(1)))
     # one line per lane: drop copies (same direction, lying on each other)
@@ -2412,12 +2435,15 @@ def detect_lanes(frame, cfg=None, base=None):
         ax, ay = lane["a"]
         bx, by = lane["b"]
         angle = math.atan2(by - ay, bx - ax)
-        for kept in unique:
+        for k, kept in enumerate(unique):
             kx, ky = kept["a"]
             kangle = math.atan2(kept["b"][1] - ky, kept["b"][0] - kx)
             turn = abs((angle - kangle + math.pi / 2) % math.pi - math.pi / 2)
             lateral = abs(((ax + bx) / 2 - kx) * math.sin(kangle) - ((ay + by) / 2 - ky) * math.cos(kangle))
             if turn < math.radians(6) and lateral < 0.02 * dim:
+                joined = _chain_with_next_dash(kept, lane, dim)
+                if joined is not None:
+                    unique[k] = joined
                 break
         else:
             unique.append(lane)
