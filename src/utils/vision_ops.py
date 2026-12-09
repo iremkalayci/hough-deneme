@@ -1,21 +1,3 @@
-"""SDK-independent detection engines for the Hough Transform capsule.
-
-Every executor in the capsule is a thin wrapper around one function here, so
-the algorithms can be tested without the NovaVision runtime.
-
-Shared design
--------------
-* ``prepare_edges`` turns a grayscale frame into an ``EdgeData`` bundle:
-  noise-aware denoising, local-contrast equalisation, and Canny thresholds
-  derived from the image itself (no fixed 50/150).
-* Candidates come from a Hough accumulator (lines, circles) or from edge
-  fragments (ellipses, partial arcs). Every candidate is then *verified*
-  against the edge map with a gradient-orientation test and least-squares
-  refined, because accumulator peaks alone are what create false detections.
-* Nothing here has user-tunable parameters. All sizes scale with the shorter
-  image side ``D`` so one setting works for small and large frames.
-"""
-
 import math
 
 import cv2
@@ -1776,7 +1758,7 @@ def _dash_chain_line(members, dim):
     # dashes and gaps shrink together in perspective: gap / dash length stays alike
     ratio = np.maximum(gaps, 0.5) / (half[1:] + half[:-1])
     typical = float(np.median(ratio))
-    if typical < 0.5 or float((np.abs(ratio - typical) <= 0.6 * typical + 0.5).mean()) < 0.6:
+    if typical < 0.25 or float((np.abs(ratio - typical) <= 0.6 * typical + 0.5).mean()) < 0.6:
         return None
     return dict(a=(x0 + lo * vx, y0 + lo * vy), b=(x0 + hi * vx, y0 + hi * vy),
                 n=len(members), solid=False, span=hi - lo, members=members, along=along)
@@ -2362,6 +2344,53 @@ def _extend_to_border(lanes, width, height, dim):
     return out
 
 
+def _dash_cut_by_border(lanes, strips, mask, value, sat, texture, width, height, dim):
+    """Carry a dashed lane down to the dash that the bottom of the picture cuts off.
+
+    The dash nearest to the camera is cut by the bottom edge, so its length is not its own and
+    it fails the pace test of the chain (and a cut piece has no road below it to look at). It
+    is the next dash of the lane when it lies on the lane's line, points along it, and begins
+    a gap's length behind the last dash.
+    """
+    out = []
+    for lane in lanes:
+        (ax, ay), (bx, by) = lane["a"], lane["b"]
+        far, near = ((ax, ay), (bx, by)) if ay <= by else ((bx, by), (ax, ay))
+        length = math.hypot(near[0] - far[0], near[1] - far[1])
+        if lane["solid"] or length < 1.0 or near[1] >= height - 2:
+            out.append(lane)
+            continue
+        ux, uy = (near[0] - far[0]) / length, (near[1] - far[1]) / length
+        members = lane.get("members") or []
+        last = max(members, key=lambda m: m["cy"])["L"] if members else 0.08 * dim
+        axis = math.atan2(uy, ux)
+        best = None
+        for strip in strips:
+            half = abs(math.sin(strip["th"])) * strip["L"] / 2.0
+            if strip["cy"] + half < height - 3 or strip["L"] < 8.0 or strip["cy"] <= near[1]:
+                continue
+            across = abs((strip["cx"] - far[0]) * uy - (strip["cy"] - far[1]) * ux)
+            if across > max(3.0, 0.7 * strip["W"]) or _axis_turn(strip["th"], axis) > math.radians(18.0):
+                continue
+            start = (strip["cx"] - far[0]) * ux + (strip["cy"] - far[1]) * uy - strip["L"] / 2.0
+            gap = start - length
+            if gap < -0.25 * strip["L"] or gap > 1.2 * last:
+                continue
+            if not _paint_colour_ok(strip, mask, sat) or max(_road_sides(strip, value, sat, texture)) < 0.6:
+                continue
+            if best is None or gap < best[0]:
+                best = (gap, strip)
+        if best is not None:
+            strip = best[1]
+            reach = (strip["cx"] - far[0]) * ux + (strip["cy"] - far[1]) * uy + strip["L"] / 2.0
+            reach = min(reach, (height - 1 - far[1]) / uy) if uy > 1e-6 else reach
+            lane = dict(lane)
+            lane["a"], lane["b"] = far, (far[0] + ux * reach, far[1] + uy * reach)
+            lane["span"] = reach
+        out.append(lane)
+    return out
+
+
 def _extend_to_horizon(lanes, width, height, vp=None):
     """Run each solid lane on, along its own direction, up to just below the point where the lanes meet
     (a dashed lane stays where its dashes are).
@@ -2471,6 +2500,7 @@ def detect_lanes(frame, cfg=None, base=None):
         if float((cfg or {}).get("lane_extend", 1.0) or 0.0) >= 0.5:
             road = _extend_to_horizon(road, width, height, meeting)
         road = _extend_to_border(road, width, height, dim)
+        road = _dash_cut_by_border(road, strips, mask, value, sat, texture, width, height, dim)
     # a road runs down to the bottom of the picture (the camera stands on it)
     if road and max(max(l["a"][1], l["b"][1]) for l in road) < 0.7 * height:
         road = []
