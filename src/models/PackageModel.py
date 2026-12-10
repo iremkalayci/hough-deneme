@@ -509,6 +509,23 @@ class MaxShapes(Config):
         }
 
 
+class RoundParts(Config):
+    """
+    1 = also report round parts (capacitor cans, nuts, mounting holes) that are seen by the colour step at their rim instead of a closed edge outline. 0 = off.
+    """
+
+    name: Literal["roundParts"] = "roundParts"
+    value: float = Field(default=0.0, ge=0, le=1)
+    type: Literal["number"] = "number"
+    field: Literal["textInput"] = "textInput"
+
+    class Config:
+        title = "Round Parts (1/0)"
+        json_schema_extra = {
+            "shortDescription": "Add round parts without an edge outline"
+        }
+
+
 # ---------------------------------------------------------
 # CONFIGS
 # ---------------------------------------------------------
@@ -718,6 +735,9 @@ class ShapeDetectionConfigs(Configs):
     )
     maxShapes: MaxShapes = Field(
         default_factory=lambda: MaxShapes(value=60)
+    )
+    roundParts: RoundParts = Field(
+        default_factory=lambda: RoundParts(value=0.0)
     )
 
 

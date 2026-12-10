@@ -1,3 +1,21 @@
+"""SDK-independent detection engines for the Hough Transform capsule.
+
+Every executor in the capsule is a thin wrapper around one function here, so
+the algorithms can be tested without the NovaVision runtime.
+
+Shared design
+-------------
+* ``prepare_edges`` turns a grayscale frame into an ``EdgeData`` bundle:
+  noise-aware denoising, local-contrast equalisation, and Canny thresholds
+  derived from the image itself (no fixed 50/150).
+* Candidates come from a Hough accumulator (lines, circles) or from edge
+  fragments (ellipses, partial arcs). Every candidate is then *verified*
+  against the edge map with a gradient-orientation test and least-squares
+  refined, because accumulator peaks alone are what create false detections.
+* Nothing here has user-tunable parameters. All sizes scale with the shorter
+  image side ``D`` so one setting works for small and large frames.
+"""
+
 import math
 
 import cv2
@@ -3468,6 +3486,89 @@ def refine_round_shapes(shapes, circles, ellipses):
             polygon = outline.reshape(-1, 2).astype(np.float64)
         refined.append((label, polygon, box))
     return refined
+
+
+def _ring_contrast(lab, cx, cy, r, sectors=24):
+    """Colour step across the rim of a circle, one value per sector.
+
+    A round object differs from its surroundings all the way round: the mean
+    colour just inside the rim is compared with the mean just outside it.
+    """
+    height, width = lab.shape[:2]
+    angles = np.linspace(0.0, 2 * math.pi, sectors * 4, endpoint=False).reshape(sectors, 4)
+
+    def ring(radius):
+        xs = np.clip(np.rint(cx + radius * np.cos(angles)).astype(int), 0, width - 1)
+        ys = np.clip(np.rint(cy + radius * np.sin(angles)).astype(int), 0, height - 1)
+        return lab[ys, xs].mean(axis=1)
+
+    inside = (ring(0.82 * r) + ring(0.70 * r)) / 2.0
+    outside = (ring(1.18 * r) + ring(1.32 * r)) / 2.0
+    return np.linalg.norm(inside - outside, axis=1)
+
+
+def detect_round_objects(image, min_area_pct=0.1, max_objects=60):
+    """Round objects that are seen by their colour step, not by a closed edge.
+
+    Capacitor cans, nuts and mounting holes on a circuit board have a rim that the
+    edge map breaks into pieces (glare, print, a lead running past), so neither the
+    contour search nor the 66 % edge support of the circle search accepts them. Here
+    OpenCV's gradient voting proposes circles and each one is kept only when the colour
+    just inside its rim differs from the colour just outside it on (almost) every
+    sector. A smaller circle inside a kept one (a hole in a nut, a ring on a can) is
+    the same object.
+
+    Returns a list of ``("circle", polygon (N,2), bbox (x1,y1,x2,y2))``.
+    """
+    image = np.asarray(image)
+    if image.ndim == 2:
+        image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+    height, width = image.shape[:2]
+    gray = cv2.GaussianBlur(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), (5, 5), 1.2)
+    lab = cv2.GaussianBlur(cv2.cvtColor(image, cv2.COLOR_BGR2LAB).astype(np.float32), (3, 3), 0.8)
+    d = math.sqrt(float(width * height))
+    min_r = max(5, int(math.sqrt(min_area_pct / 100.0 * width * height / math.pi)))
+    max_r = int(0.2 * min(height, width))
+    if max_r <= min_r:
+        return []
+    proposals = []
+    # OpenCV keeps only the strongest peaks of one run, so the smallest parts are
+    # only proposed when the radius range starts above the many mid-sized ones.
+    for low in sorted({min_r, int(1.3 * min_r), int(1.7 * min_r)}):
+        if low >= max_r:
+            continue
+        for param2 in (0.8, 0.7):
+            try:
+                out = cv2.HoughCircles(gray, cv2.HOUGH_GRADIENT_ALT, dp=1.5,
+                                       minDist=max(6.0, 0.015 * d), param1=200, param2=param2,
+                                       minRadius=low, maxRadius=max_r)
+            except cv2.error:
+                out = None
+            if out is not None:
+                proposals.extend(tuple(map(float, c)) for c in out.reshape(-1, 3))
+    good = []
+    for cx, cy, r in proposals:
+        step = _ring_contrast(lab, cx, cy, r)
+        if float((step >= 14.0).mean()) >= 0.75 and float(np.median(step)) >= 22.0:
+            good.append((cx, cy, r, float(np.median(step))))
+    good.sort(key=lambda c: -c[2])
+    kept = []
+    for cx, cy, r, score in good:
+        same = False
+        for kx, ky, kr, _ in kept:
+            dist = math.hypot(cx - kx, cy - ky)
+            if dist < 0.6 * kr or (dist < 0.35 * min(r, kr) and abs(r - kr) < 0.2 * kr):
+                same = True
+                break
+        if not same:
+            kept.append((cx, cy, r, score))
+    shapes = []
+    for cx, cy, r, _ in kept[:max_objects]:
+        polygon = cv2.ellipse2Poly((int(round(cx)), int(round(cy))),
+                                   (max(1, int(round(r))), max(1, int(round(r)))), 0, 0, 360, 5)
+        box = (int(round(cx - r)), int(round(cy - r)), int(round(cx + r)), int(round(cy + r)))
+        shapes.append(("circle", polygon.reshape(-1, 2).astype(np.float64), box))
+    return shapes
 
 
 def _nested_in(inner, outer, inside=0.9, fill=0.45):

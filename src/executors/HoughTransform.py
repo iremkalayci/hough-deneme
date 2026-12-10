@@ -315,6 +315,26 @@ class HoughTransform(Capsule):
                 merged.append(item)
         return merged
 
+    def _add_round_objects(self, frame, size, shapes, cfg):
+        """Add round objects (cans, nuts, holes) that have no closed edge outline.
+
+        The edge-based search misses a round part whose rim the edge map breaks up,
+        a capacitor on a circuit board for instance. Those are found by the colour
+        step across the rim and added when no shape found so far covers them.
+        """
+        cfg = cfg or {}
+        colour = cv2.resize(self._to_color(frame), (size[1], size[0]), interpolation=cv2.INTER_AREA)
+        found = vision_ops.detect_round_objects(colour, min_area_pct=float(cfg.get("min_area_pct", 0.1)))
+        limit = int(cfg.get("max_shapes", 60))
+        merged = list(shapes)
+        for item in found:
+            if len(merged) >= limit:
+                break
+            if all(vision_ops._iou(item[2], kept[2]) < 0.4 and not vision_ops._nested_in(item[2], kept[2], fill=0.5)
+                   for kept in merged):
+                merged.append(item)
+        return merged
+
     def _add_small_objects(self, gray, scale, circles, ellipses, cfg):
         """Crowds of small round or oval objects (cells, beads) at full resolution.
 
@@ -460,6 +480,8 @@ class HoughTransform(Capsule):
                 lines = np.empty((0, 4))
         if self.task == "ShapeDetection":
             shapes = self._add_colour_shapes(frame, work.shape[:2], shapes, cfg)
+            if float((cfg or {}).get("round_parts", 0.0) or 0.0) >= 0.5:
+                shapes = self._add_round_objects(frame, work.shape[:2], shapes, cfg)
         circles, ellipses = self._add_small_objects(gray, scale, circles, ellipses, cfg)
         if top:
             # back to the whole picture (working scale): move everything down by the cut
