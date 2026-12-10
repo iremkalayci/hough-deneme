@@ -3507,7 +3507,7 @@ def _ring_contrast(lab, cx, cy, r, sectors=24):
     return np.linalg.norm(inside - outside, axis=1)
 
 
-def detect_round_objects(image, min_area_pct=0.1, max_objects=60):
+def detect_round_objects(image, min_radius_pct=0.9, max_objects=60):
     """Round objects that are seen by their colour step, not by a closed edge.
 
     Capacitor cans, nuts and mounting holes on a circuit board have a rim that the
@@ -3527,7 +3527,7 @@ def detect_round_objects(image, min_area_pct=0.1, max_objects=60):
     gray = cv2.GaussianBlur(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), (5, 5), 1.2)
     lab = cv2.GaussianBlur(cv2.cvtColor(image, cv2.COLOR_BGR2LAB).astype(np.float32), (3, 3), 0.8)
     d = math.sqrt(float(width * height))
-    min_r = max(5, int(math.sqrt(min_area_pct / 100.0 * width * height / math.pi)))
+    min_r = max(5, int(min_radius_pct / 100.0 * d))
     max_r = int(0.2 * min(height, width))
     if max_r <= min_r:
         return []

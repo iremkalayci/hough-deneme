@@ -324,7 +324,7 @@ class HoughTransform(Capsule):
         """
         cfg = cfg or {}
         colour = cv2.resize(self._to_color(frame), (size[1], size[0]), interpolation=cv2.INTER_AREA)
-        found = vision_ops.detect_round_objects(colour, min_area_pct=float(cfg.get("min_area_pct", 0.1)))
+        found = vision_ops.detect_round_objects(colour)
         limit = int(cfg.get("max_shapes", 60))
         merged = list(shapes)
         for item in found:
