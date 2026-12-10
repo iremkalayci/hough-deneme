@@ -640,3 +640,4 @@ class HoughTransform(Capsule):
         self.image = output_images if input_is_list else output_images[0]
 
         return build_response(context=self)
+    

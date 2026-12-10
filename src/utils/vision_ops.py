@@ -3524,8 +3524,11 @@ def detect_round_objects(image, min_radius_pct=0.9, max_objects=60):
     if image.ndim == 2:
         image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
     height, width = image.shape[:2]
+    lab8 = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
     gray = cv2.GaussianBlur(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), (5, 5), 1.2)
-    lab = cv2.GaussianBlur(cv2.cvtColor(image, cv2.COLOR_BGR2LAB).astype(np.float32), (3, 3), 0.8)
+    # a hole in a green board is a colour change, with little brightness change at its rim
+    green = cv2.GaussianBlur(lab8[:, :, 1], (5, 5), 1.2)
+    lab = cv2.GaussianBlur(lab8.astype(np.float32), (3, 3), 0.8)
     d = math.sqrt(float(width * height))
     min_r = max(5, int(min_radius_pct / 100.0 * d))
     max_r = int(0.2 * min(height, width))
@@ -3534,18 +3537,19 @@ def detect_round_objects(image, min_radius_pct=0.9, max_objects=60):
     proposals = []
     # OpenCV keeps only the strongest peaks of one run, so the smallest parts are
     # only proposed when the radius range starts above the many mid-sized ones.
-    for low in sorted({min_r, int(1.3 * min_r), int(1.7 * min_r)}):
-        if low >= max_r:
-            continue
-        for param2 in (0.8, 0.7):
-            try:
-                out = cv2.HoughCircles(gray, cv2.HOUGH_GRADIENT_ALT, dp=1.5,
-                                       minDist=max(6.0, 0.015 * d), param1=200, param2=param2,
-                                       minRadius=low, maxRadius=max_r)
-            except cv2.error:
-                out = None
-            if out is not None:
-                proposals.extend(tuple(map(float, c)) for c in out.reshape(-1, 3))
+    for plane in (gray, green):
+        for low in sorted({min_r, int(1.3 * min_r), int(1.7 * min_r)}):
+            if low >= max_r:
+                continue
+            for param2 in (0.8, 0.7):
+                try:
+                    out = cv2.HoughCircles(plane, cv2.HOUGH_GRADIENT_ALT, dp=1.5,
+                                           minDist=max(6.0, 0.015 * d), param1=200, param2=param2,
+                                           minRadius=low, maxRadius=max_r)
+                except cv2.error:
+                    out = None
+                if out is not None:
+                    proposals.extend(tuple(map(float, c)) for c in out.reshape(-1, 3))
     good = []
     for cx, cy, r in proposals:
         step = _ring_contrast(lab, cx, cy, r)
