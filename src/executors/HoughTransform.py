@@ -327,13 +327,60 @@ class HoughTransform(Capsule):
         found = vision_ops.detect_round_objects(colour)
         limit = int(cfg.get("max_shapes", 60))
         merged = list(shapes)
+        added = 0
         for item in found:
-            if len(merged) >= limit:
+            if added >= limit:
                 break
             if all(vision_ops._iou(item[2], kept[2]) < 0.4 and not vision_ops._nested_in(item[2], kept[2], fill=0.5)
                    for kept in merged):
                 merged.append(item)
+                added += 1
         return merged
+
+    def _add_rect_parts(self, frame, size, shapes, cfg):
+        """Add rectangular parts (ICs, connectors, capacitor boxes, labels) the edge map outlines only in pieces.
+
+        The boxes come from merged straight line segments whose four sides each show a
+        colour change; a box that overlaps or lies inside a shape found so far is skipped.
+        """
+        cfg = cfg or {}
+        colour = cv2.resize(self._to_color(frame), (size[1], size[0]), interpolation=cv2.INTER_AREA)
+        found = vision_ops.detect_rect_parts(colour)
+        limit = int(cfg.get("max_shapes", 60))
+        merged = list(shapes)
+        added = 0
+        for item in found:
+            if added >= limit:
+                break
+            if all(vision_ops._iou(item[2], kept[2]) < 0.4 and not vision_ops._nested_in(item[2], kept[2], fill=0.5)
+                   and not self._patch_of_box(item, kept) for kept in merged):
+                merged.append(item)
+                added += 1
+        return merged
+
+    @staticmethod
+    def _patch_of_box(item, kept):
+        """A box at most half the size of a rectangle already found, lying inside it, is a patch on that part."""
+        if kept[0] not in ("rectangle", "square"):
+            return False
+        inner, outer = item[2], kept[2]
+        area = (inner[2] - inner[0]) * (inner[3] - inner[1])
+        if area <= 0 or area > 0.5 * (outer[2] - outer[0]) * (outer[3] - outer[1]):
+            return False
+        ix = max(0, min(inner[2], outer[2]) - max(inner[0], outer[0]))
+        iy = max(0, min(inner[3], outer[3]) - max(inner[1], outer[1]))
+        return ix * iy >= 0.85 * area
+
+    @staticmethod
+    def _detail_of_part(item, parts):
+        """A circle at least four times smaller than the rectangular part it sits in is a detail of that part (a connector cavity)."""
+        if item[0] != "circle":
+            return False
+        box = item[2]
+        area = (box[2] - box[0]) * (box[3] - box[1])
+        cx, cy = (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0
+        return any(4.0 * area <= (part[2] - part[0]) * (part[3] - part[1])
+                   and part[0] <= cx <= part[2] and part[1] <= cy <= part[3] for part in parts)
 
     def _add_small_objects(self, gray, scale, circles, ellipses, cfg):
         """Crowds of small round or oval objects (cells, beads) at full resolution.
@@ -482,6 +529,11 @@ class HoughTransform(Capsule):
             shapes = self._add_colour_shapes(frame, work.shape[:2], shapes, cfg)
             if float((cfg or {}).get("round_parts", 0.0) or 0.0) >= 0.5:
                 shapes = self._add_round_objects(frame, work.shape[:2], shapes, cfg)
+            if float((cfg or {}).get("rect_parts", 0.0) or 0.0) >= 0.5:
+                before = len(shapes)
+                shapes = self._add_rect_parts(frame, work.shape[:2], shapes, cfg)
+                parts = [item[2] for item in shapes[before:]]
+                shapes = [item for item in shapes if not self._detail_of_part(item, parts)]
         circles, ellipses = self._add_small_objects(gray, scale, circles, ellipses, cfg)
         if top:
             # back to the whole picture (working scale): move everything down by the cut
@@ -611,7 +663,9 @@ class HoughTransform(Capsule):
             detections.append(self._make_detection(
                 SHAPE_CLASS_ID, label, (bx1 * inv, by1 * inv, bx2 * inv, by2 * inv)))
 
-        return output, detections
+        draw_results = (cfg or {}).get("draw_results")
+        draw = draw_results is None or float(draw_results) >= 0.5
+        return (output if draw else self._to_color(frame)), detections
 
     def run(self):
         input_is_list = isinstance(self.image, list)
@@ -640,4 +694,3 @@ class HoughTransform(Capsule):
         self.image = output_images if input_is_list else output_images[0]
 
         return build_response(context=self)
-    
