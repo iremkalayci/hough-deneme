@@ -526,6 +526,40 @@ class RoundParts(Config):
         }
 
 
+class RectParts(Config):
+    """
+    1 = also report rectangular parts (ICs, connectors, capacitor boxes, labels) that are found from their straight sides and the colour change across each side, instead of a closed edge outline. 0 = off.
+    """
+
+    name: Literal["rectParts"] = "rectParts"
+    value: float = Field(default=0.0, ge=0, le=1)
+    type: Literal["number"] = "number"
+    field: Literal["textInput"] = "textInput"
+
+    class Config:
+        title = "Rect Parts (1/0)"
+        json_schema_extra = {
+            "shortDescription": "Add rectangular parts without a closed edge outline"
+        }
+
+
+class DrawResults(Config):
+    """
+    1 = draw the results on the output image. 0 = return the input picture unchanged; the detections output is the same either way.
+    """
+
+    name: Literal["drawResults"] = "drawResults"
+    value: float = Field(default=1.0, ge=0, le=1)
+    type: Literal["number"] = "number"
+    field: Literal["textInput"] = "textInput"
+
+    class Config:
+        title = "Draw Results (1/0)"
+        json_schema_extra = {
+            "shortDescription": "Draw results on the output image, 0 = off"
+        }
+
+
 # ---------------------------------------------------------
 # CONFIGS
 # ---------------------------------------------------------
@@ -561,6 +595,9 @@ class LineDetectionConfigs(Configs):
     reuseFrames: ReuseFrames = Field(
         default_factory=lambda: ReuseFrames(value=10.0)
     )
+    drawResults: DrawResults = Field(
+        default_factory=lambda: DrawResults(value=1.0)
+    )
 
 
 class CircleMinSupportPct(MinSupportPct):
@@ -590,6 +627,9 @@ class CircleDetectionConfigs(Configs):
     maxCircles: MaxCircles = Field(
         default_factory=lambda: MaxCircles(value=60)
     )
+    drawResults: DrawResults = Field(
+        default_factory=lambda: DrawResults(value=1.0)
+    )
 
 
 class NoiseDetectionConfigs(Configs):
@@ -616,6 +656,9 @@ class NoiseDetectionConfigs(Configs):
     )
     laneCurves: LaneCurves = Field(
         default_factory=lambda: LaneCurves(value=1.0)
+    )
+    drawResults: DrawResults = Field(
+        default_factory=lambda: DrawResults(value=1.0)
     )
 
 
@@ -675,6 +718,9 @@ class BrokenDetectionConfigs(Configs):
     reuseFrames: ReuseFrames = Field(
         default_factory=lambda: ReuseFrames(value=10.0)
     )
+    drawResults: DrawResults = Field(
+        default_factory=lambda: DrawResults(value=1.0)
+    )
 
 
 class PartialMinLineLengthPct(MinLineLengthPct):
@@ -703,6 +749,9 @@ class PartialEdgeDetectionConfigs(Configs):
     minSupportPct: PartialMinSupportPct = Field(
         default_factory=lambda: PartialMinSupportPct()
     )
+    drawResults: DrawResults = Field(
+        default_factory=lambda: DrawResults(value=1.0)
+    )
 
 
 class EllipseDetectionConfigs(Configs):
@@ -721,6 +770,9 @@ class EllipseDetectionConfigs(Configs):
     maxEllipses: MaxEllipses = Field(
         default_factory=lambda: MaxEllipses(value=40)
     )
+    drawResults: DrawResults = Field(
+        default_factory=lambda: DrawResults(value=1.0)
+    )
 
 
 class ShapeDetectionConfigs(Configs):
@@ -738,6 +790,12 @@ class ShapeDetectionConfigs(Configs):
     )
     roundParts: RoundParts = Field(
         default_factory=lambda: RoundParts(value=0.0)
+    )
+    rectParts: RectParts = Field(
+        default_factory=lambda: RectParts(value=0.0)
+    )
+    drawResults: DrawResults = Field(
+        default_factory=lambda: DrawResults(value=1.0)
     )
 
 
