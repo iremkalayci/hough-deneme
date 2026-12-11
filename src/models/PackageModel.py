@@ -35,35 +35,6 @@ class InputImage(Input):
         title = "Image"
 
 
-class MaskDetection(SDKDetection):
-    """A model's detection used as a region: its outline (key points) or, without one, its box."""
-
-    confidence: Optional[float] = None
-    classLabel: Optional[str] = None
-    classId: Optional[int] = None
-    imgUID: Optional[str] = None
-
-
-class InputMask(Input):
-    """Optional region (a segmentation model's road or lane mask, or its detections): look here only."""
-
-    name: Literal["inputMask"] = "inputMask"
-    value: Union[List[Image], Image, List[MaskDetection], MaskDetection]
-    type: str = "object"
-
-    @validator("type", pre=True, always=True)
-    def set_type_based_on_value(cls, value, values):
-        mask_value = values.get("value")
-        if isinstance(mask_value, list):
-            return "list"
-        if isinstance(mask_value, (Image, MaskDetection)):
-            return "object"
-        return value
-
-    class Config:
-        title = "Mask"
-
-
 class OutputImage(Output):
     name: Literal["outputImage"] = "outputImage"
     value: Union[List[Image], Image]
@@ -100,7 +71,6 @@ class OutputDetections(Output):
 
 class PackageInputs(Inputs):
     inputImage: InputImage
-    inputMask: Optional[InputMask] = None
 
 
 
@@ -109,6 +79,40 @@ class PackageInputs(Inputs):
 # ---------------------------------------------------------
 # Each executor opens with these fields pre-filled with its defaults
 # (the default values below). The user may change any of them.
+
+class Switch(Config):
+    """An on/off setting, drawn as one check box (the CheckboxList widget).
+
+    The value is the JSON list of the checked boxes: ["on"] is on, [] is off. An older saved
+    number (1 or 0) is still read.
+    """
+
+    value: str = Field(default='["on"]')
+    type: Literal["string"] = "string"
+    field: Literal["widget"] = "widget"
+
+    @validator("value", pre=True)
+    def accept_number(cls, value):
+        if isinstance(value, (bool, int, float)):
+            return '["on"]' if value else "[]"
+        return value
+
+    @validator("type", pre=True)
+    def accept_old_type(cls, value):
+        return "string"  # a flow saved with the old number field still loads
+
+    @validator("field", pre=True)
+    def accept_old_field(cls, value):
+        return "widget"
+
+
+def switch_options(label):
+    """json_schema_extra of a Switch: the widget and its one box."""
+    return {
+        "class": "\\novavision\\app\\widgets\\CheckboxList",
+        "options": {"items": {"on": label}, "inline": False},
+    }
+
 
 class EdgeSensitivity(Config):
     """
@@ -265,71 +269,63 @@ class RoiTopPct(Config):
         }
 
 
-class LaneMode(Config):
+class LaneMode(Switch):
     """
-    1 = report painted road lanes when the picture is a road (dashes joined into one lane each). 0 = always use the normal search.
+    On: report painted road lanes when the picture is a road (dashes joined into one lane each). Off: always use the normal search.
     """
 
     name: Literal["laneMode"] = "laneMode"
-    value: float = Field(default=1.0, ge=0, le=1)
-    type: Literal["number"] = "number"
-    field: Literal["textInput"] = "textInput"
 
     class Config:
-        title = "Road Lanes (1/0)"
+        title = "Road Lanes"
         json_schema_extra = {
-            "shortDescription": "Report road lanes, 0 = off"
+            "shortDescription": "Report road lanes, off = normal search",
+            **switch_options("On"),
         }
 
 
-class LaneExtend(Config):
+class LaneExtend(Switch):
     """
-    1 = lanes are run on, along their own direction, up to the point where the lanes of the road meet (the horizon). 0 = lanes end where their paint was found.
+    On: lanes are run on, along their own direction, up to the point where the lanes of the road meet (the horizon). Off: lanes end where their paint was found.
     """
 
     name: Literal["laneExtend"] = "laneExtend"
-    value: float = Field(default=1.0, ge=0, le=1)
-    type: Literal["number"] = "number"
-    field: Literal["textInput"] = "textInput"
 
     class Config:
-        title = "Extend Lanes to Horizon (1/0)"
+        title = "Extend Lanes to Horizon"
         json_schema_extra = {
-            "shortDescription": "Run lanes up to the horizon, 0 = only where found"
+            "shortDescription": "Run lanes up to the horizon, off = only where found",
+            **switch_options("On"),
         }
 
 
-class LaneCurves(Config):
+class LaneCurves(Switch):
     """
-    1 = a lane that bends (a road curving away in the distance) is followed round the bend, as extra lines with their own angles. 0 = every lane stays one straight line.
+    On: a lane that bends (a road curving away in the distance) is followed round the bend, as extra lines with their own angles. Off: every lane stays one straight line.
     """
 
     name: Literal["laneCurves"] = "laneCurves"
-    value: float = Field(default=1.0, ge=0, le=1)
-    type: Literal["number"] = "number"
-    field: Literal["textInput"] = "textInput"
 
     class Config:
-        title = "Follow Road Bends (1/0)"
+        title = "Follow Road Bends"
         json_schema_extra = {
-            "shortDescription": "Follow lanes round bends, 0 = straight lines only"
+            "shortDescription": "Follow lanes round bends, off = straight lines only",
+            **switch_options("On"),
         }
 
 
-class LaneEdges(Config):
+class LaneEdges(Switch):
     """
-    1 = a wide painted line (a thick centre line) gives its two edges as two lines. 0 = one line through its middle. Thin lines are always one line.
+    On: a wide painted line (a thick centre line) gives its two edges as two lines. Off: one line through its middle. Thin lines are always one line.
     """
 
     name: Literal["laneEdges"] = "laneEdges"
-    value: float = Field(default=1.0, ge=0, le=1)
-    type: Literal["number"] = "number"
-    field: Literal["textInput"] = "textInput"
 
     class Config:
-        title = "Wide Line Edges (1/0)"
+        title = "Wide Line Edges"
         json_schema_extra = {
-            "shortDescription": "Both edges of a wide lane line, 0 = middle only"
+            "shortDescription": "Both edges of a wide lane line, off = middle only",
+            **switch_options("On"),
         }
 
 
@@ -350,20 +346,18 @@ class ReuseFrames(Config):
         }
 
 
-class Crosswalks(Config):
+class Crosswalks(Switch):
     """
-    1 = report each pedestrian crossing (zebra stripes or two dashed rows) as one crosswalk. 0 = off.
+    On: report each pedestrian crossing (zebra stripes or two dashed rows) as one crosswalk. Off: no crossings.
     """
 
     name: Literal["crosswalks"] = "crosswalks"
-    value: float = Field(default=1.0, ge=0, le=1)
-    type: Literal["number"] = "number"
-    field: Literal["textInput"] = "textInput"
 
     class Config:
-        title = "Crosswalks (1/0)"
+        title = "Crosswalks"
         json_schema_extra = {
-            "shortDescription": "Report crossings, 0 = off"
+            "shortDescription": "Report crossings, off = none",
+            **switch_options("On"),
         }
 
 
@@ -539,54 +533,50 @@ class MaxShapes(Config):
         }
 
 
-class RoundParts(Config):
+class RoundParts(Switch):
     """
-    1 = also report round parts (capacitor cans, nuts, mounting holes) that are seen by the colour step at their rim instead of a closed edge outline. 0 = off.
+    On: also report round parts (capacitor cans, nuts, mounting holes) that are seen by the colour step at their rim instead of a closed edge outline.
     """
 
     name: Literal["roundParts"] = "roundParts"
-    value: float = Field(default=0.0, ge=0, le=1)
-    type: Literal["number"] = "number"
-    field: Literal["textInput"] = "textInput"
+    value: str = Field(default="[]")
 
     class Config:
-        title = "Round Parts (1/0)"
+        title = "Round Parts"
         json_schema_extra = {
-            "shortDescription": "Add round parts without an edge outline"
+            "shortDescription": "Add round parts without an edge outline",
+            **switch_options("On"),
         }
 
 
-class RectParts(Config):
+class RectParts(Switch):
     """
-    1 = also report rectangular parts (ICs, connectors, capacitor boxes, labels) that are found from their straight sides and the colour change across each side, instead of a closed edge outline. 0 = off.
+    On: also report rectangular parts (ICs, connectors, capacitor boxes, labels) that are found from their straight sides and the colour change across each side, instead of a closed edge outline.
     """
 
     name: Literal["rectParts"] = "rectParts"
-    value: float = Field(default=0.0, ge=0, le=1)
-    type: Literal["number"] = "number"
-    field: Literal["textInput"] = "textInput"
+    value: str = Field(default="[]")
 
     class Config:
-        title = "Rect Parts (1/0)"
+        title = "Rect Parts"
         json_schema_extra = {
-            "shortDescription": "Add rectangular parts without a closed edge outline"
+            "shortDescription": "Add rectangular parts without a closed edge outline",
+            **switch_options("On"),
         }
 
 
-class DrawResults(Config):
+class DrawResults(Switch):
     """
-    1 = draw the results on the output image. 0 = return the input picture unchanged; the detections output is the same either way.
+    On: draw the results on the output image. Off: return the input picture unchanged; the detections output is the same either way.
     """
 
     name: Literal["drawResults"] = "drawResults"
-    value: float = Field(default=1.0, ge=0, le=1)
-    type: Literal["number"] = "number"
-    field: Literal["textInput"] = "textInput"
 
     class Config:
-        title = "Draw Results (1/0)"
+        title = "Draw Results"
         json_schema_extra = {
-            "shortDescription": "Draw results on the output image, 0 = off"
+            "shortDescription": "Draw results on the output image, off = input picture unchanged",
+            **switch_options("On"),
         }
 
 
@@ -611,22 +601,22 @@ class LineDetectionConfigs(Configs):
         default_factory=lambda: RoiTopPct(value=0.0)
     )
     laneMode: LaneMode = Field(
-        default_factory=lambda: LaneMode(value=1.0)
+        default_factory=lambda: LaneMode()
     )
     laneEdges: LaneEdges = Field(
-        default_factory=lambda: LaneEdges(value=1.0)
+        default_factory=lambda: LaneEdges()
     )
     laneExtend: LaneExtend = Field(
-        default_factory=lambda: LaneExtend(value=1.0)
+        default_factory=lambda: LaneExtend()
     )
     laneCurves: LaneCurves = Field(
-        default_factory=lambda: LaneCurves(value=1.0)
+        default_factory=lambda: LaneCurves()
     )
     reuseFrames: ReuseFrames = Field(
         default_factory=lambda: ReuseFrames(value=10.0)
     )
     drawResults: DrawResults = Field(
-        default_factory=lambda: DrawResults(value=1.0)
+        default_factory=lambda: DrawResults()
     )
 
 
@@ -658,7 +648,7 @@ class CircleDetectionConfigs(Configs):
         default_factory=lambda: MaxCircles(value=60)
     )
     drawResults: DrawResults = Field(
-        default_factory=lambda: DrawResults(value=1.0)
+        default_factory=lambda: DrawResults()
     )
 
 
@@ -676,19 +666,19 @@ class NoiseDetectionConfigs(Configs):
         default_factory=lambda: MinSupportPct(value=60.0)
     )
     laneMode: LaneMode = Field(
-        default_factory=lambda: LaneMode(value=1.0)
+        default_factory=lambda: LaneMode()
     )
     laneEdges: LaneEdges = Field(
-        default_factory=lambda: LaneEdges(value=1.0)
+        default_factory=lambda: LaneEdges()
     )
     laneExtend: LaneExtend = Field(
-        default_factory=lambda: LaneExtend(value=1.0)
+        default_factory=lambda: LaneExtend()
     )
     laneCurves: LaneCurves = Field(
-        default_factory=lambda: LaneCurves(value=1.0)
+        default_factory=lambda: LaneCurves()
     )
     drawResults: DrawResults = Field(
-        default_factory=lambda: DrawResults(value=1.0)
+        default_factory=lambda: DrawResults()
     )
 
 
@@ -731,25 +721,25 @@ class BrokenDetectionConfigs(Configs):
         default_factory=lambda: RoiTopPct(value=0.0)
     )
     laneMode: LaneMode = Field(
-        default_factory=lambda: LaneMode(value=1.0)
+        default_factory=lambda: LaneMode()
     )
     laneEdges: LaneEdges = Field(
-        default_factory=lambda: LaneEdges(value=1.0)
+        default_factory=lambda: LaneEdges()
     )
     laneExtend: LaneExtend = Field(
-        default_factory=lambda: LaneExtend(value=1.0)
+        default_factory=lambda: LaneExtend()
     )
     laneCurves: LaneCurves = Field(
-        default_factory=lambda: LaneCurves(value=1.0)
+        default_factory=lambda: LaneCurves()
     )
     crosswalks: Crosswalks = Field(
-        default_factory=lambda: Crosswalks(value=1.0)
+        default_factory=lambda: Crosswalks()
     )
     reuseFrames: ReuseFrames = Field(
         default_factory=lambda: ReuseFrames(value=10.0)
     )
     drawResults: DrawResults = Field(
-        default_factory=lambda: DrawResults(value=1.0)
+        default_factory=lambda: DrawResults()
     )
 
 
@@ -780,7 +770,7 @@ class PartialEdgeDetectionConfigs(Configs):
         default_factory=lambda: PartialMinSupportPct()
     )
     drawResults: DrawResults = Field(
-        default_factory=lambda: DrawResults(value=1.0)
+        default_factory=lambda: DrawResults()
     )
 
 
@@ -801,7 +791,7 @@ class EllipseDetectionConfigs(Configs):
         default_factory=lambda: MaxEllipses(value=40)
     )
     drawResults: DrawResults = Field(
-        default_factory=lambda: DrawResults(value=1.0)
+        default_factory=lambda: DrawResults()
     )
 
 
@@ -819,13 +809,13 @@ class ShapeDetectionConfigs(Configs):
         default_factory=lambda: MaxShapes(value=60)
     )
     roundParts: RoundParts = Field(
-        default_factory=lambda: RoundParts(value=0.0)
+        default_factory=lambda: RoundParts()
     )
     rectParts: RectParts = Field(
-        default_factory=lambda: RectParts(value=0.0)
+        default_factory=lambda: RectParts()
     )
     drawResults: DrawResults = Field(
-        default_factory=lambda: DrawResults(value=1.0)
+        default_factory=lambda: DrawResults()
     )
 
 

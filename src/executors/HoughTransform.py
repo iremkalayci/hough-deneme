@@ -14,7 +14,7 @@ from sdks.novavision.src.media.image import Image
 from sdks.novavision.src.base.capsule import Capsule
 from sdks.novavision.src.base.model import BoundingBox
 
-from capsules.HoughTransform.src.models.PackageModel import Detection, PackageModel
+from capsules.HoughTransform.src.models.PackageModel import Detection, PackageModel, Switch
 from capsules.HoughTransform.src.utils.response import build_response
 from capsules.HoughTransform.src.utils import vision_ops
 
@@ -53,8 +53,6 @@ class HoughTransform(Capsule):
         self.request.model = PackageModel(**self.request.data)
 
         self.image = self.request.get_param("inputImage")
-        # optional region mask (e.g. the road a segmentation model found): detections outside it are dropped
-        self.mask = self.request.get_param("inputMask")
         self.detections = []
 
     def _user_settings(self):
@@ -65,7 +63,10 @@ class HoughTransform(Capsule):
                 else configs.__fields__:
             field = getattr(configs, name, None)
             if field is not None and hasattr(field, "value"):
-                values[re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()] = field.value
+                value = field.value
+                if isinstance(field, Switch):  # a check box: its JSON list of checked boxes -> 1.0 / 0.0
+                    value = 1.0 if '"on"' in str(value) else 0.0
+                values[re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()] = value
         return values
 
     @staticmethod
@@ -549,111 +550,8 @@ class HoughTransform(Capsule):
             crossings = [(np.asarray(poly, dtype=np.float64) + (0.0, dy), n) for poly, n in crossings]
         return lines, dashed, circles, ellipses, shapes, crossings
 
-    @staticmethod
-    def _field(item, name):
-        return item.get(name) if isinstance(item, dict) else getattr(item, name, None)
-
-    @classmethod
-    def _is_detection(cls, item):
-        """A model's detection (outline or box) rather than a mask picture."""
-        return item is not None and cls._field(item, "mimeType") is None and (
-            cls._field(item, "keyPoints") is not None or cls._field(item, "boundingBox") is not None)
-
-    @classmethod
-    def _mask_from_detections(cls, items, size, image_uid=None):
-        """Mask picture (rows, cols) from a model's detections: the outline of each one (its key
-        points, what a segmentation model gives) is filled, a detection without an outline fills
-        its box. Detections that belong to this picture (same imgUID) are used; when none are
-        marked as such, all of them are."""
-        field = cls._field
-        items = [item for item in items if item is not None]
-        mine = [item for item in items if image_uid is not None and field(item, "imgUID") == image_uid]
-        height, width = size
-        canvas = np.zeros((height, width), np.uint8)
-        for item in (mine or items):
-            points = []
-            for point in field(item, "keyPoints") or []:
-                x, y = field(point, "cx"), field(point, "cy")
-                if x is not None and y is not None:
-                    points.append((float(x), float(y)))
-            if len(points) >= 3:
-                cv2.fillPoly(canvas, [np.round(np.asarray(points)).astype(np.int32)], 255)
-                continue
-            box = field(item, "boundingBox")
-            if box is not None:
-                left, top = float(field(box, "left") or 0), float(field(box, "top") or 0)
-                right, bottom = left + float(field(box, "width") or 0), top + float(field(box, "height") or 0)
-                cv2.rectangle(canvas, (int(round(left)), int(round(top))), (int(round(right)), int(round(bottom))), 255, -1)
-        return canvas
-
-    @staticmethod
-    def _region_from_mask(mask_value, size):
-        """Boolean region (rows, cols) from a mask picture: white (or any non-zero 0/1 value) = look here.
-
-        A segmentation model gives 0/255, 0/1 or a 0..1 probability map, in grey or colour, and
-        not always at the size of the picture; all of them are accepted.
-        """
-        m = np.asarray(mask_value)
-        if m.ndim == 3:
-            m = m[:, :, :3].max(axis=2) if m.shape[2] >= 3 else m[:, :, 0]
-        if m.ndim != 2 or m.size == 0:
-            return None
-        top = float(m.max())
-        if m.dtype.kind == "f" and top <= 1.0:
-            region = m > 0.5
-        elif top <= 1.0:
-            region = m > 0
-        else:
-            region = m > 127
-        region = region.astype(np.uint8)
-        height, width = size
-        if region.shape != (height, width):
-            region = cv2.resize(region, (width, height), interpolation=cv2.INTER_NEAREST)
-        # a mask edge is only as exact as the model that drew it: a lane line lying on the
-        # boundary of the road still belongs to the road
-        tol = max(2, int(round(0.015 * min(height, width))))
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * tol + 1, 2 * tol + 1))
-        return cv2.dilate(region, kernel) > 0
-
-    @staticmethod
-    def _keep_in_region(region, inv, lines, dashed, circles, ellipses, shapes, crossings):
-        """Only what lies in the region: lines when most of their length does, round and
-        closed shapes when their centre does."""
-        height, width = region.shape
-
-        def inside(x, y):
-            if not (0 <= x < width and 0 <= y < height):
-                return None
-            return bool(region[int(y), int(x)])
-
-        def line_in(line):
-            x1, y1, x2, y2 = (float(v) * inv for v in line)
-            hits = total = 0
-            for t in np.linspace(0.0, 1.0, 15):
-                found = inside(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)
-                if found is not None:
-                    total += 1
-                    hits += int(found)
-            return total > 0 and hits >= 0.6 * total
-
-        def centre_in(x, y):
-            return bool(inside(x * inv, y * inv))
-
-        lines = np.asarray([l for l in np.asarray(lines, dtype=np.float64).reshape(-1, 4) if line_in(l)]).reshape(-1, 4)
-        dashed = np.asarray([l for l in np.asarray(dashed, dtype=np.float64).reshape(-1, 4) if line_in(l)]).reshape(-1, 4)
-        circles = np.asarray([c for c in np.asarray(circles, dtype=np.float64).reshape(-1, 3)
-                              if centre_in(c[0], c[1])]).reshape(-1, 3)
-        ellipses = [e for e in ellipses if centre_in(e[0][0], e[0][1])]
-        shapes = [item for item in shapes
-                  if centre_in((item[2][0] + item[2][2]) / 2.0, (item[2][1] + item[2][3]) / 2.0)]
-        crossings = [(poly, n) for poly, n in crossings
-                     if centre_in(*np.asarray(poly, dtype=np.float64).reshape(-1, 2).mean(axis=0))]
-        return lines, dashed, circles, ellipses, shapes, crossings
-
-    def detect(self, frame, cfg=None, region=None):
-        """Detect on ``frame`` (uint8, any channel layout); return annotated BGR + detections.
-
-        ``region`` (boolean, frame size) keeps only what lies in it, see ``_keep_in_region``."""
+    def detect(self, frame, cfg=None):
+        """Detect on ``frame`` (uint8, any channel layout); return annotated BGR + detections."""
         gray = self._to_gray(frame)
         height, width = gray.shape[:2]
         scale = min(1.0, MAX_WORKING_SIDE / float(max(height, width)))
@@ -690,9 +588,6 @@ class HoughTransform(Capsule):
                         _FRAME_CACHE.popitem(last=False)
         lines, dashed, circles, ellipses, shapes, crossings = found
         inv = 1.0 / scale
-        if region is not None:
-            lines, dashed, circles, ellipses, shapes, crossings = self._keep_in_region(
-                region, inv, lines, dashed, circles, ellipses, shapes, crossings)
 
         output = self._to_color(frame)
         detections = []
@@ -783,21 +678,12 @@ class HoughTransform(Capsule):
         output_images = []
         self.detections = []
 
-        masks = self.mask if isinstance(self.mask, list) else [self.mask]
-        for index, input_image in enumerate(input_images):
+        for input_image in input_images:
             img = Image.get_frame(img=input_image, redis_db=self.redis_db)
             self._current_image_uid = self._image_uid(img, input_image)
             source_frame = np.asarray(img.value)
             frame, normalized = self._prepare_frame(source_frame)
-            region = None
-            mask_input = masks[min(index, len(masks) - 1)] if masks else None
-            if any(self._is_detection(item) for item in masks):
-                canvas = self._mask_from_detections(masks, source_frame.shape[:2], self._current_image_uid)
-                region = self._region_from_mask(canvas, frame.shape[:2])
-            elif mask_input is not None:
-                mask_image = Image.get_frame(img=mask_input, redis_db=self.redis_db)
-                region = self._region_from_mask(np.asarray(mask_image.value), frame.shape[:2])
-            output, detections = self.detect(frame, self._user_settings(), region)
+            output, detections = self.detect(frame, self._user_settings())
             self.detections.extend(detections)
             img.value = self._restore_frame_dtype(output, source_frame, normalized)
             output_images.append(
