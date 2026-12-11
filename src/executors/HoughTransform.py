@@ -56,7 +56,7 @@ class HoughTransform(Capsule):
         self.detections = []
 
     def _user_settings(self):
-        """Values of the active executor's fields, keyed like ``settings.DEFAULTS``."""
+        """Values of the active executor's fields, keyed in snake case (``edgeSensitivityPct`` -> ``edge_sensitivity_pct``)."""
         configs = self.request.model.configs.executor.value.value.configs
         values = {}
         for name in type(configs).model_fields if hasattr(type(configs), "model_fields") \
@@ -190,8 +190,8 @@ class HoughTransform(Capsule):
     def analyze(self, gray, cfg=None):
         """Run the pipeline of the active task on a grayscale uint8 frame.
 
-        ``cfg`` holds the task's settings (see ``settings.DEFAULTS``); when it
-        is omitted the defaults are used.
+        ``cfg`` holds the task's settings (see ``_user_settings``); when it
+        is omitted the defaults of each detector are used.
         """
         task = self.task
         if task not in TASKS:
@@ -228,7 +228,7 @@ class HoughTransform(Capsule):
             lines = np.rint(lines).astype(np.int32)
             lines = vision_ops.drop_border_lines(lines, ed.width, ed.height, max(3.0, 0.01 * ed.dimension))
         elif task in ("LineDetection", "NoiseDetection", "PartialEdgeDetection"):
-            broken = task in ("BrokenDetection", "PartialEdgeDetection")
+            broken = task == "PartialEdgeDetection"
             # Explain away clear circles first, so rim chords are not reported as lines.
             solid = vision_ops.detect_circles(ed, "full")
             # Partial edges reuse the broken-line gap rules (fixed: they are part of
@@ -266,9 +266,8 @@ class HoughTransform(Capsule):
                 lines = vision_ops.drop_border_lines(
                     lines, ed.width, ed.height, max(3.0, 0.01 * ed.dimension))
             circles = solid
-            if task in ("BrokenDetection", "PartialEdgeDetection"):
-                mode = "broken" if task == "BrokenDetection" else "partial"
-                extra = vision_ops.detect_circles(ed.without_circles(solid), mode, cfg=cfg)
+            if task == "PartialEdgeDetection":
+                extra = vision_ops.detect_circles(ed.without_circles(solid), "partial", cfg=cfg)
                 # Chords of dashed rims / arcs are not lines; circles that merely
                 # trace a straight line are not circles.
                 lines = vision_ops.drop_lines_on_circles(lines, extra)
@@ -314,7 +313,7 @@ class HoughTransform(Capsule):
         extra = self.analyze(colour, cfg)[3]
         merged = list(shapes)
         for item in extra:
-            if all(vision_ops._iou(item[2], kept[2]) < 0.5 for kept in merged):
+            if all(vision_ops.iou(item[2], kept[2]) < 0.5 for kept in merged):
                 merged.append(item)
         return merged
 
@@ -334,7 +333,7 @@ class HoughTransform(Capsule):
         for item in found:
             if added >= limit:
                 break
-            if all(vision_ops._iou(item[2], kept[2]) < 0.4 and not vision_ops._nested_in(item[2], kept[2], fill=0.5)
+            if all(vision_ops.iou(item[2], kept[2]) < 0.4 and not vision_ops.nested_in(item[2], kept[2], fill=0.5)
                    for kept in merged):
                 merged.append(item)
                 added += 1
@@ -355,7 +354,7 @@ class HoughTransform(Capsule):
         for item in found:
             if added >= limit:
                 break
-            if all(vision_ops._iou(item[2], kept[2]) < 0.4 and not vision_ops._nested_in(item[2], kept[2], fill=0.5)
+            if all(vision_ops.iou(item[2], kept[2]) < 0.4 and not vision_ops.nested_in(item[2], kept[2], fill=0.5)
                    and not self._patch_of_box(item, kept) for kept in merged):
                 merged.append(item)
                 added += 1
@@ -475,7 +474,7 @@ class HoughTransform(Capsule):
         """Pedestrian crossings as ``[(polygon, stripes)]`` in working-scale pixels of the search region."""
         if self.task != "BrokenDetection" or float((cfg or {}).get("crosswalks", 1.0) or 0.0) < 0.5:
             return []
-        return vision_ops.detect_crosswalks(colour, cfg, base=base, dashed=dashed)
+        return vision_ops.detect_crosswalks(colour, base=base, dashed=dashed)
 
     @staticmethod
     def _inside_crosswalk(line, polygons):
@@ -571,7 +570,7 @@ class HoughTransform(Capsule):
             if self.task in ("LineDetection", "BrokenDetection") else 0
         if reuse > 0:
             signature = self._background(gray)
-            key = (self.task, gray.shape, repr(sorted((cfg or {}).items())))
+            key = (self.uID, self.task, gray.shape, repr(sorted((cfg or {}).items())))
             with _FRAME_LOCK:
                 entry = _FRAME_CACHE.get(key)
                 if entry is not None and entry["left"] > 0 and self._same_scene(entry["signature"], signature):

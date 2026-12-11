@@ -280,7 +280,7 @@ class LaneMode(Switch):
         title = "Road Lanes"
         json_schema_extra = {
             "shortDescription": "Report road lanes, off = normal search",
-            **switch_options("On"),
+            **switch_options("Report lanes (off: normal search)"),
         }
 
 
@@ -295,7 +295,7 @@ class LaneExtend(Switch):
         title = "Extend Lanes to Horizon"
         json_schema_extra = {
             "shortDescription": "Run lanes up to the horizon, off = only where found",
-            **switch_options("On"),
+            **switch_options("To the horizon (off: where found)"),
         }
 
 
@@ -310,7 +310,7 @@ class LaneCurves(Switch):
         title = "Follow Road Bends"
         json_schema_extra = {
             "shortDescription": "Follow lanes round bends, off = straight lines only",
-            **switch_options("On"),
+            **switch_options("Follow bends (off: straight lines)"),
         }
 
 
@@ -325,7 +325,7 @@ class LaneEdges(Switch):
         title = "Wide Line Edges"
         json_schema_extra = {
             "shortDescription": "Both edges of a wide lane line, off = middle only",
-            **switch_options("On"),
+            **switch_options("Both edges (off: middle only)"),
         }
 
 
@@ -357,7 +357,7 @@ class Crosswalks(Switch):
         title = "Crosswalks"
         json_schema_extra = {
             "shortDescription": "Report crossings, off = none",
-            **switch_options("On"),
+            **switch_options("Report crossings (off: none)"),
         }
 
 
@@ -545,7 +545,7 @@ class RoundParts(Switch):
         title = "Round Parts"
         json_schema_extra = {
             "shortDescription": "Add round parts without an edge outline",
-            **switch_options("On"),
+            **switch_options("Add round parts (no edge outline)"),
         }
 
 
@@ -561,7 +561,7 @@ class RectParts(Switch):
         title = "Rect Parts"
         json_schema_extra = {
             "shortDescription": "Add rectangular parts without a closed edge outline",
-            **switch_options("On"),
+            **switch_options("Add rect parts (no closed outline)"),
         }
 
 
@@ -576,7 +576,7 @@ class DrawResults(Switch):
         title = "Draw Results"
         json_schema_extra = {
             "shortDescription": "Draw results on the output image, off = input picture unchanged",
-            **switch_options("On"),
+            **switch_options("Draw on image (off: input unchanged)"),
         }
 
 
