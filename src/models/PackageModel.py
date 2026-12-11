@@ -35,20 +35,29 @@ class InputImage(Input):
         title = "Image"
 
 
+class MaskDetection(SDKDetection):
+    """A model's detection used as a region: its outline (key points) or, without one, its box."""
+
+    confidence: Optional[float] = None
+    classLabel: Optional[str] = None
+    classId: Optional[int] = None
+    imgUID: Optional[str] = None
+
+
 class InputMask(Input):
-    """Optional region mask (a segmentation model's road or lane mask): white = look here."""
+    """Optional region (a segmentation model's road or lane mask, or its detections): look here only."""
 
     name: Literal["inputMask"] = "inputMask"
-    value: Union[List[Image], Image]
+    value: Union[List[Image], Image, List[MaskDetection], MaskDetection]
     type: str = "object"
 
     @validator("type", pre=True, always=True)
     def set_type_based_on_value(cls, value, values):
         mask_value = values.get("value")
-        if isinstance(mask_value, Image):
-            return "object"
         if isinstance(mask_value, list):
             return "list"
+        if isinstance(mask_value, (Image, MaskDetection)):
+            return "object"
         return value
 
     class Config:

@@ -550,6 +550,43 @@ class HoughTransform(Capsule):
         return lines, dashed, circles, ellipses, shapes, crossings
 
     @staticmethod
+    def _field(item, name):
+        return item.get(name) if isinstance(item, dict) else getattr(item, name, None)
+
+    @classmethod
+    def _is_detection(cls, item):
+        """A model's detection (outline or box) rather than a mask picture."""
+        return item is not None and cls._field(item, "mimeType") is None and (
+            cls._field(item, "keyPoints") is not None or cls._field(item, "boundingBox") is not None)
+
+    @classmethod
+    def _mask_from_detections(cls, items, size, image_uid=None):
+        """Mask picture (rows, cols) from a model's detections: the outline of each one (its key
+        points, what a segmentation model gives) is filled, a detection without an outline fills
+        its box. Detections that belong to this picture (same imgUID) are used; when none are
+        marked as such, all of them are."""
+        field = cls._field
+        items = [item for item in items if item is not None]
+        mine = [item for item in items if image_uid is not None and field(item, "imgUID") == image_uid]
+        height, width = size
+        canvas = np.zeros((height, width), np.uint8)
+        for item in (mine or items):
+            points = []
+            for point in field(item, "keyPoints") or []:
+                x, y = field(point, "cx"), field(point, "cy")
+                if x is not None and y is not None:
+                    points.append((float(x), float(y)))
+            if len(points) >= 3:
+                cv2.fillPoly(canvas, [np.round(np.asarray(points)).astype(np.int32)], 255)
+                continue
+            box = field(item, "boundingBox")
+            if box is not None:
+                left, top = float(field(box, "left") or 0), float(field(box, "top") or 0)
+                right, bottom = left + float(field(box, "width") or 0), top + float(field(box, "height") or 0)
+                cv2.rectangle(canvas, (int(round(left)), int(round(top))), (int(round(right)), int(round(bottom))), 255, -1)
+        return canvas
+
+    @staticmethod
     def _region_from_mask(mask_value, size):
         """Boolean region (rows, cols) from a mask picture: white (or any non-zero 0/1 value) = look here.
 
@@ -754,7 +791,10 @@ class HoughTransform(Capsule):
             frame, normalized = self._prepare_frame(source_frame)
             region = None
             mask_input = masks[min(index, len(masks) - 1)] if masks else None
-            if mask_input is not None:
+            if any(self._is_detection(item) for item in masks):
+                canvas = self._mask_from_detections(masks, source_frame.shape[:2], self._current_image_uid)
+                region = self._region_from_mask(canvas, frame.shape[:2])
+            elif mask_input is not None:
                 mask_image = Image.get_frame(img=mask_input, redis_db=self.redis_db)
                 region = self._region_from_mask(np.asarray(mask_image.value), frame.shape[:2])
             output, detections = self.detect(frame, self._user_settings(), region)
