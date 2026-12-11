@@ -35,6 +35,26 @@ class InputImage(Input):
         title = "Image"
 
 
+class InputMask(Input):
+    """Optional region mask (a segmentation model's road or lane mask): white = look here."""
+
+    name: Literal["inputMask"] = "inputMask"
+    value: Union[List[Image], Image]
+    type: str = "object"
+
+    @validator("type", pre=True, always=True)
+    def set_type_based_on_value(cls, value, values):
+        mask_value = values.get("value")
+        if isinstance(mask_value, Image):
+            return "object"
+        if isinstance(mask_value, list):
+            return "list"
+        return value
+
+    class Config:
+        title = "Mask"
+
+
 class OutputImage(Output):
     name: Literal["outputImage"] = "outputImage"
     value: Union[List[Image], Image]
@@ -71,6 +91,7 @@ class OutputDetections(Output):
 
 class PackageInputs(Inputs):
     inputImage: InputImage
+    inputMask: Optional[InputMask] = None
 
 
 
