@@ -12,9 +12,9 @@ sys.path.append(os.path.join(os.path.dirname(__file__), "../../../../"))
 
 from sdks.novavision.src.media.image import Image
 from sdks.novavision.src.base.capsule import Capsule
-from sdks.novavision.src.base.model import BoundingBox
+from sdks.novavision.src.base.model import BoundingBox, Circle, KeyPoints
 
-from capsules.HoughTransform.src.models.PackageModel import Detection, PackageModel, Switch
+from capsules.HoughTransform.src.models.PackageModel import Detection, Ellipse, PackageModel, Switch
 from capsules.HoughTransform.src.utils.response import build_response
 from capsules.HoughTransform.src.utils import vision_ops
 
@@ -132,7 +132,13 @@ class HoughTransform(Capsule):
             return cv2.cvtColor(frame[:, :, 0], cv2.COLOR_GRAY2BGR)
         return frame[:, :, :3].copy()
 
-    def _make_detection(self, class_id, label, bounds):
+    @staticmethod
+    def _key_points(points):
+        """Outline points (N,2) in input-picture pixels as SDK key points."""
+        points = np.asarray(points, dtype=np.float64).reshape(-1, 2)
+        return [KeyPoints(cx=round(float(x), 2), cy=round(float(y), 2)) for x, y in points]
+
+    def _make_detection(self, class_id, label, bounds, key_points=None, circle=None, ellipse=None):
         left, top, right, bottom = bounds
         return Detection(
             boundingBox=BoundingBox(
@@ -146,6 +152,9 @@ class HoughTransform(Capsule):
             classId=class_id,
             classLabel=label,
             imgUID=self._current_image_uid,
+            keyPoints=key_points,
+            circle=circle,
+            ellipse=ellipse,
         )
 
     @staticmethod
@@ -575,26 +584,30 @@ class HoughTransform(Capsule):
             x1, y1, x2, y2 = x1 * inv, y1 * inv, x2 * inv, y2 * inv
             detections.append(self._make_detection(
                 CLASS_IDS["line"], "line",
-                (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))))
+                (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)),
+                key_points=self._key_points([(x1, y1), (x2, y2)])))
 
         for x1, y1, x2, y2 in np.asarray(dashed, dtype=np.float64).reshape(-1, 4):
             x1, y1, x2, y2 = x1 * inv, y1 * inv, x2 * inv, y2 * inv
             detections.append(self._make_detection(
                 CLASS_IDS["dashed_line"], "dashed_line",
-                (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))))
+                (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)),
+                key_points=self._key_points([(x1, y1), (x2, y2)])))
 
         for polygon, _stripes in crossings:
             poly = np.rint(np.asarray(polygon, dtype=np.float64) * inv).astype(np.int32)
             detections.append(self._make_detection(
                 CLASS_IDS["crosswalk"], "crosswalk",
                 (max(0, poly[:, 0].min()), max(0, poly[:, 1].min()),
-                 min(width, poly[:, 0].max()), min(height, poly[:, 1].max()))))
+                 min(width, poly[:, 0].max()), min(height, poly[:, 1].max())),
+                key_points=self._key_points(poly)))
 
         for cx, cy, r in np.asarray(circles, dtype=np.float64).reshape(-1, 3):
             cx, cy, r = cx * inv, cy * inv, r * inv
             detections.append(self._make_detection(
                 CLASS_IDS["circle"], "circle",
-                (max(0, cx - r), max(0, cy - r), min(width, cx + r), min(height, cy + r))))
+                (max(0, cx - r), max(0, cy - r), min(width, cx + r), min(height, cy + r)),
+                circle=Circle(cx=round(float(cx), 2), cy=round(float(cy), 2), radius=round(float(r), 2))))
 
         for (cx, cy), (w, h), angle in ellipses:
             cx, cy, w, h = cx * inv, cy * inv, w * inv, h * inv
@@ -602,11 +615,15 @@ class HoughTransform(Capsule):
             detections.append(self._make_detection(
                 CLASS_IDS["ellipse"], "ellipse",
                 (max(0, box[:, 0].min()), max(0, box[:, 1].min()),
-                 min(width, box[:, 0].max()), min(height, box[:, 1].max()))))
+                 min(width, box[:, 0].max()), min(height, box[:, 1].max())),
+                ellipse=Ellipse(cx=round(float(cx), 2), cy=round(float(cy), 2),
+                                width=round(float(w), 2), height=round(float(h), 2),
+                                angle=round(float(angle), 2))))
 
-        for label, _polygon, (bx1, by1, bx2, by2) in shapes:
+        for label, polygon, (bx1, by1, bx2, by2) in shapes:
             detections.append(self._make_detection(
-                SHAPE_CLASS_ID, label, (bx1 * inv, by1 * inv, bx2 * inv, by2 * inv)))
+                SHAPE_CLASS_ID, label, (bx1 * inv, by1 * inv, bx2 * inv, by2 * inv),
+                key_points=self._key_points(np.asarray(polygon, dtype=np.float64).reshape(-1, 2) * inv)))
 
         return detections
 

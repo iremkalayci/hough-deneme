@@ -3,12 +3,15 @@ from typing import List, Literal, Optional, Union
 from pydantic import Field, root_validator, validator
 
 from sdks.novavision.src.base.model import (
+    Circle,
     Config,
     Configs,
     Detection as SDKDetection,
     Image,
     Input,
     Inputs,
+    KeyPoints,
+    Model,
     Output,
     Outputs,
     Package,
@@ -35,11 +38,29 @@ class InputImage(Input):
         title = "Image"
 
 
+class Ellipse(Model):
+    """A fitted ellipse: centre, full axis lengths and the rotation in degrees."""
+    cx: float
+    cy: float
+    width: float
+    height: float
+    angle: float
+
+
 class Detection(SDKDetection):
     confidence: Optional[float] = None
     classLabel: Optional[str] = None
     classId: Optional[int] = None
     imgUID: str
+    # The found geometry itself, in pixels of the input picture. boundingBox stays
+    # the box around it. Only the field that fits the class is filled:
+    #   line, dashed_line   keyPoints = [start, end]
+    #   crosswalk, shapes   keyPoints = the outline corners, in order
+    #   circle              circle    = centre and radius
+    #   ellipse             ellipse   = centre, axis lengths and angle
+    keyPoints: Optional[List[KeyPoints]] = None
+    circle: Optional[Circle] = None
+    ellipse: Optional[Ellipse] = None
 
 
 class OutputDetections(Output):
