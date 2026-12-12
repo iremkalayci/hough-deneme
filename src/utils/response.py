@@ -5,7 +5,6 @@ from capsules.HoughTransform.src.models.PackageModel import (
     DetectionOutputs,
     DetectionResponse,
     OutputDetections,
-    OutputImage,
     PackageConfigs,
     PackageModel,
     LineDetectionExecutor,
@@ -34,7 +33,6 @@ def build_response(context):
         raise ValueError("Unsupported Hough detection task: {!r}".format(context.task))
 
     outputs = DetectionOutputs(
-        outputImage=OutputImage(value=context.image),
         outputDetections=OutputDetections(value=context.detections),
     )
     response = DetectionResponse(outputs=outputs)

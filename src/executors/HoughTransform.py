@@ -28,13 +28,6 @@ _FRAME_CACHE = collections.OrderedDict()
 _FRAME_LOCK = threading.Lock()
 _FRAME_CACHE_SIZE = 16
 
-LINE_COLOR = (0, 0, 255)
-CIRCLE_COLOR = (0, 200, 0)
-ELLIPSE_COLOR = (255, 0, 255)
-SHAPE_COLOR = (255, 160, 0)
-DASHED_COLOR = (0, 140, 255)
-CROSSWALK_COLOR = (0, 255, 255)
-
 # classId used in the detection output
 CLASS_IDS = {"line": 0, "circle": 1, "ellipse": 2, "dashed_line": 4, "crosswalk": 5}
 SHAPE_CLASS_ID = 3
@@ -101,7 +94,7 @@ class HoughTransform(Capsule):
         if not isinstance(frame, np.ndarray) or frame.size == 0:
             raise ValueError("Input image is empty or invalid.")
         if frame.dtype == np.uint8:
-            return frame, False
+            return frame
 
         if np.issubdtype(frame.dtype, np.floating):
             if not np.all(np.isfinite(frame)):
@@ -113,10 +106,8 @@ class HoughTransform(Capsule):
                     "Floating-point input pixels must be in [0, 1] or [0, 255]; "
                     "received range [{}, {}].".format(minimum, maximum)
                 )
-            normalized = maximum <= 1.0
-            scale = 255.0 if normalized else 1.0
-            frame_u8 = np.rint(frame * scale).astype(np.uint8)
-            return frame_u8, normalized
+            scale = 255.0 if maximum <= 1.0 else 1.0
+            return np.rint(frame * scale).astype(np.uint8)
 
         if np.issubdtype(frame.dtype, np.integer):
             minimum = int(np.min(frame))
@@ -126,22 +117,12 @@ class HoughTransform(Capsule):
                     "Integer input pixels must be in [0, 255]; received range "
                     "[{}, {}].".format(minimum, maximum)
                 )
-            return frame.astype(np.uint8), False
+            return frame.astype(np.uint8)
 
         raise ValueError(
             "Unsupported input image dtype '{}'; expected uint8 or floating-point "
             "pixels in [0, 1] or [0, 255].".format(frame.dtype)
         )
-
-    @staticmethod
-    def _restore_frame_dtype(output, source_frame, normalized):
-        """Return annotations in the input frame's dtype and numeric range."""
-        if source_frame.dtype == np.uint8:
-            return output
-        restored = output.astype(source_frame.dtype)
-        if normalized:
-            restored /= 255.0
-        return restored
 
     @staticmethod
     def _to_color(frame):
@@ -550,7 +531,7 @@ class HoughTransform(Capsule):
         return lines, dashed, circles, ellipses, shapes, crossings
 
     def detect(self, frame, cfg=None):
-        """Detect on ``frame`` (uint8, any channel layout); return annotated BGR + detections."""
+        """Detect on ``frame`` (uint8, any channel layout); return the detections."""
         gray = self._to_gray(frame)
         height, width = gray.shape[:2]
         scale = min(1.0, MAX_WORKING_SIDE / float(max(height, width)))
@@ -588,39 +569,22 @@ class HoughTransform(Capsule):
         lines, dashed, circles, ellipses, shapes, crossings = found
         inv = 1.0 / scale
 
-        output = self._to_color(frame)
         detections = []
-        thickness = max(2, int(round(min(height, width) / 300)))
 
         for x1, y1, x2, y2 in np.asarray(lines, dtype=np.float64).reshape(-1, 4):
             x1, y1, x2, y2 = x1 * inv, y1 * inv, x2 * inv, y2 * inv
-            cv2.line(output, (int(round(x1)), int(round(y1))), (int(round(x2)), int(round(y2))),
-                     LINE_COLOR, thickness, cv2.LINE_AA)
             detections.append(self._make_detection(
                 CLASS_IDS["line"], "line",
                 (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))))
 
         for x1, y1, x2, y2 in np.asarray(dashed, dtype=np.float64).reshape(-1, 4):
             x1, y1, x2, y2 = x1 * inv, y1 * inv, x2 * inv, y2 * inv
-            cv2.line(output, (int(round(x1)), int(round(y1))), (int(round(x2)), int(round(y2))),
-                     DASHED_COLOR, thickness, cv2.LINE_AA)
             detections.append(self._make_detection(
                 CLASS_IDS["dashed_line"], "dashed_line",
                 (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))))
 
-        for polygon, stripes in crossings:
+        for polygon, _stripes in crossings:
             poly = np.rint(np.asarray(polygon, dtype=np.float64) * inv).astype(np.int32)
-            cv2.polylines(output, [poly.reshape(-1, 1, 2)], True, CROSSWALK_COLOR, thickness, cv2.LINE_AA)
-            label = "crosswalk %d" % stripes
-            text_scale = max(0.4, min(height, width) / 900.0)
-            text_width = max(1, thickness - 1)
-            label_w = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, text_scale, text_width + 2)[0][0]
-            text_origin = (int(min(max(4, poly[:, 0].min()), max(4, width - label_w - 4))),
-                           max(14, int(poly[:, 1].min()) - 4))
-            cv2.putText(output, label, text_origin, cv2.FONT_HERSHEY_SIMPLEX, text_scale,
-                        (255, 255, 255), text_width + 2, cv2.LINE_AA)
-            cv2.putText(output, label, text_origin, cv2.FONT_HERSHEY_SIMPLEX, text_scale,
-                        (0, 0, 0), text_width, cv2.LINE_AA)
             detections.append(self._make_detection(
                 CLASS_IDS["crosswalk"], "crosswalk",
                 (max(0, poly[:, 0].min()), max(0, poly[:, 1].min()),
@@ -628,71 +592,34 @@ class HoughTransform(Capsule):
 
         for cx, cy, r in np.asarray(circles, dtype=np.float64).reshape(-1, 3):
             cx, cy, r = cx * inv, cy * inv, r * inv
-            # Small objects (cells) get a thin outline and dot, so they stay readable.
-            thin = r < 4 * thickness
-            line_width = max(1, int(r // 4)) if thin else thickness
-            dot = max(1, int(r // 5)) if thin else max(2, thickness)
-            cv2.circle(output, (int(round(cx)), int(round(cy))), int(round(r)),
-                       CIRCLE_COLOR, line_width, cv2.LINE_AA)
-            cv2.circle(output, (int(round(cx)), int(round(cy))), dot,
-                       CIRCLE_COLOR, -1, cv2.LINE_AA)
             detections.append(self._make_detection(
                 CLASS_IDS["circle"], "circle",
                 (max(0, cx - r), max(0, cy - r), min(width, cx + r), min(height, cy + r))))
 
         for (cx, cy), (w, h), angle in ellipses:
             cx, cy, w, h = cx * inv, cy * inv, w * inv, h * inv
-            small = min(w, h) < 8 * thickness
-            cv2.ellipse(output, ((cx, cy), (w, h), angle), ELLIPSE_COLOR,
-                        1 if small else thickness, cv2.LINE_AA)
             box = cv2.boxPoints(((cx, cy), (w, h), angle))
             detections.append(self._make_detection(
                 CLASS_IDS["ellipse"], "ellipse",
                 (max(0, box[:, 0].min()), max(0, box[:, 1].min()),
                  min(width, box[:, 0].max()), min(height, box[:, 1].max()))))
 
-        for label, polygon, (bx1, by1, bx2, by2) in shapes:
-            poly = np.rint(np.asarray(polygon, dtype=np.float64) * inv).astype(np.int32)
-            cv2.polylines(output, [poly.reshape(-1, 1, 2)], True, SHAPE_COLOR, thickness, cv2.LINE_AA)
-            # Black text with a thin white halo stays readable on any background.
-            text_origin = (int(bx1 * inv), max(12, int(by1 * inv) - 4))
-            text_scale = max(0.4, min(height, width) / 900.0)
-            text_width = max(1, thickness - 1)
-            cv2.putText(output, label, text_origin, cv2.FONT_HERSHEY_SIMPLEX, text_scale,
-                        (255, 255, 255), text_width + 2, cv2.LINE_AA)
-            cv2.putText(output, label, text_origin, cv2.FONT_HERSHEY_SIMPLEX, text_scale,
-                        (0, 0, 0), text_width, cv2.LINE_AA)
+        for label, _polygon, (bx1, by1, bx2, by2) in shapes:
             detections.append(self._make_detection(
                 SHAPE_CLASS_ID, label, (bx1 * inv, by1 * inv, bx2 * inv, by2 * inv)))
 
-        draw_results = (cfg or {}).get("draw_results")
-        draw = draw_results is None or float(draw_results) >= 0.5
-        return (output if draw else self._to_color(frame)), detections
+        return detections
 
     def run(self):
-        input_is_list = isinstance(self.image, list)
-        input_images = self.image if input_is_list else [self.image]
+        input_images = self.image if isinstance(self.image, list) else [self.image]
         if any(image is None for image in input_images):
             raise ValueError("Input image entries cannot be null.")
-        output_images = []
         self.detections = []
 
         for input_image in input_images:
             img = Image.get_frame(img=input_image, redis_db=self.redis_db)
             self._current_image_uid = self._image_uid(img, input_image)
-            source_frame = np.asarray(img.value)
-            frame, normalized = self._prepare_frame(source_frame)
-            output, detections = self.detect(frame, self._user_settings())
-            self.detections.extend(detections)
-            img.value = self._restore_frame_dtype(output, source_frame, normalized)
-            output_images.append(
-                Image.set_frame(
-                    img=img,
-                    package_uID=self.uID,
-                    redis_db=self.redis_db,
-                )
-            )
-
-        self.image = output_images if input_is_list else output_images[0]
+            frame = self._prepare_frame(np.asarray(img.value))
+            self.detections.extend(self.detect(frame, self._user_settings()))
 
         return build_response(context=self)

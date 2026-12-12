@@ -35,24 +35,6 @@ class InputImage(Input):
         title = "Image"
 
 
-class OutputImage(Output):
-    name: Literal["outputImage"] = "outputImage"
-    value: Union[List[Image], Image]
-    type: str = "object"
-
-    @validator("type", pre=True, always=True)
-    def set_type_based_on_value(cls, value, values):
-        image_value = values.get("value")
-        if isinstance(image_value, Image):
-            return "object"
-        if isinstance(image_value, list):
-            return "list"
-        return value
-
-    class Config:
-        title = "Output Image"
-
-
 class Detection(SDKDetection):
     confidence: Optional[float] = None
     classLabel: Optional[str] = None
@@ -565,21 +547,6 @@ class RectParts(Switch):
         }
 
 
-class DrawResults(Switch):
-    """
-    On: draw the results on the output image. Off: return the input picture unchanged; the detections output is the same either way.
-    """
-
-    name: Literal["drawResults"] = "drawResults"
-
-    class Config:
-        title = "Draw Results"
-        json_schema_extra = {
-            "shortDescription": "Draw results on the output image, off = input picture unchanged",
-            **switch_options("Draw on image (off: input unchanged)"),
-        }
-
-
 # ---------------------------------------------------------
 # CONFIGS
 # ---------------------------------------------------------
@@ -615,9 +582,6 @@ class LineDetectionConfigs(Configs):
     reuseFrames: ReuseFrames = Field(
         default_factory=lambda: ReuseFrames(value=10.0)
     )
-    drawResults: DrawResults = Field(
-        default_factory=lambda: DrawResults()
-    )
 
 
 class CircleMinSupportPct(MinSupportPct):
@@ -647,9 +611,6 @@ class CircleDetectionConfigs(Configs):
     maxCircles: MaxCircles = Field(
         default_factory=lambda: MaxCircles(value=60)
     )
-    drawResults: DrawResults = Field(
-        default_factory=lambda: DrawResults()
-    )
 
 
 class NoiseDetectionConfigs(Configs):
@@ -676,9 +637,6 @@ class NoiseDetectionConfigs(Configs):
     )
     laneCurves: LaneCurves = Field(
         default_factory=lambda: LaneCurves()
-    )
-    drawResults: DrawResults = Field(
-        default_factory=lambda: DrawResults()
     )
 
 
@@ -738,9 +696,6 @@ class BrokenDetectionConfigs(Configs):
     reuseFrames: ReuseFrames = Field(
         default_factory=lambda: ReuseFrames(value=10.0)
     )
-    drawResults: DrawResults = Field(
-        default_factory=lambda: DrawResults()
-    )
 
 
 class PartialMinLineLengthPct(MinLineLengthPct):
@@ -769,9 +724,6 @@ class PartialEdgeDetectionConfigs(Configs):
     minSupportPct: PartialMinSupportPct = Field(
         default_factory=lambda: PartialMinSupportPct()
     )
-    drawResults: DrawResults = Field(
-        default_factory=lambda: DrawResults()
-    )
 
 
 class EllipseDetectionConfigs(Configs):
@@ -789,9 +741,6 @@ class EllipseDetectionConfigs(Configs):
     )
     maxEllipses: MaxEllipses = Field(
         default_factory=lambda: MaxEllipses(value=40)
-    )
-    drawResults: DrawResults = Field(
-        default_factory=lambda: DrawResults()
     )
 
 
@@ -814,9 +763,6 @@ class ShapeDetectionConfigs(Configs):
     rectParts: RectParts = Field(
         default_factory=lambda: RectParts()
     )
-    drawResults: DrawResults = Field(
-        default_factory=lambda: DrawResults()
-    )
 
 
 # ---------------------------------------------------------
@@ -824,7 +770,6 @@ class ShapeDetectionConfigs(Configs):
 # ---------------------------------------------------------
 
 class DetectionOutputs(Outputs):
-    outputImage: OutputImage
     outputDetections: OutputDetections
 
 
